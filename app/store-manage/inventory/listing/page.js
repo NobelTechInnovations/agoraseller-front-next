@@ -200,8 +200,11 @@ export default function ProductListing() {
         setFilteredProducts(response.data.data.products);
         
         // Calculate statistics
+        // Note: the Product schema's status enum never contains 'live' —
+        // published products are stored as status: 'published'. The "Live"
+        // tab here is a UI label for that same state.
         const total = response.data.data.pagination.total;
-        const liveCount = response.data.data.products.filter(p => p.status === 'live').length;
+        const liveCount = response.data.data.products.filter(p => p.status === 'published').length;
         const draftCount = response.data.data.products.filter(p => p.status === 'draft').length;
         
         setStatistics({
@@ -298,11 +301,13 @@ export default function ProductListing() {
   };
 
   useEffect(() => {
-    // Filter products based on active tab
+    // Filter products based on active tab. The "Live" tab's underlying
+    // product status is 'published', not 'live' (see fetchProducts above).
     if (activeTab === 'all') {
       setFilteredProducts(products);
     } else {
-      setFilteredProducts(products.filter(product => product.status === activeTab));
+      const statusForTab = activeTab === 'live' ? 'published' : activeTab;
+      setFilteredProducts(products.filter(product => product.status === statusForTab));
     }
   }, [activeTab, products]);
 

@@ -14,6 +14,7 @@ export default function BankDetailsPage() {
   const [confirmAccountNumber, setConfirmAccountNumber] = useState("");
   const [ifscCode, setIfscCode] = useState("");
   const [bankName, setBankName] = useState("");
+  const [radiusKm, setRadiusKm] = useState(20);
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   
@@ -81,7 +82,8 @@ export default function BankDetailsPage() {
         account_holder_name: accountName,
         account_number: accountNumber,
         ifsc_code: ifscCode,
-        bank_name: bankName
+        bank_name: bankName,
+        radius_km: radiusKm
       };
       
       // Make the API call using the service
@@ -187,6 +189,26 @@ export default function BankDetailsPage() {
                 {ifscCode && !errors.ifscCode && (
                   <p className="mt-1 text-xs text-gray-500">Bank: {bankName || "Retrieving bank name..."}</p>
                 )}
+              </div>
+
+              {/* Delivery Radius */}
+              <div>
+                <label htmlFor="radiusKm" className="block text-sm font-medium text-gray-700 mb-1">
+                  Delivery radius (km) *
+                </label>
+                <input
+                  type="range"
+                  id="radiusKm"
+                  min={20}
+                  max={50}
+                  step={1}
+                  value={radiusKm}
+                  onChange={(e) => setRadiusKm(Number(e.target.value))}
+                  className="w-full accent-[#6800cd]"
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  We&apos;ll show your products to buyers within <span className="font-semibold text-gray-700">{radiusKm} km</span> of your store (20-50 km range).
+                </p>
               </div>
             </div>
             

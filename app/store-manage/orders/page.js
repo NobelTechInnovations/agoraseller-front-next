@@ -48,6 +48,15 @@ export default function OrdersPage() {
 
   // Transform API order to OrderTable format
   const transformOrder = (order, status) => {
+    // `order.items` is the full list of this seller's line items for this
+    // order (every order now belongs to exactly one seller, so this is
+    // already scoped correctly — see sellerOrderController.getOrdersBySellerId).
+    // Falls back to the old singular `orderProduct` shape defensively, in
+    // case an older cached response without `.items` is ever encountered.
+    const lineItems = order.items && order.items.length > 0
+      ? order.items
+      : (order.orderProduct ? [order.orderProduct] : []);
+
     return {
       id: order.order_number,
       _id: order._id, // Add the _id field for API calls
@@ -55,15 +64,13 @@ export default function OrdersPage() {
       amount: `₹${order.final_amount}`,
       payment: 'PREPAID', // You may want to update this if you have payment info
       status: status, // Add the raw status for API calls
-      orderItems: [
-        {
-          id: order.orderProduct?.product_instance?.sku || '',
-          name: order.orderProduct?.product_instance?.name || '',
-          price: `₹${order.orderProduct?.product_instance?.order_price || 0}`,
-          quantity: order.orderProduct?.product_instance?.qty || 0,
-          image: order.orderProduct?.product_instance?.image || '',
-        },
-      ],
+      orderItems: lineItems.map((item) => ({
+        id: item.product_instance?.sku || item.sku || '',
+        name: item.product_instance?.name || '',
+        price: `₹${item.product_instance?.order_price || 0}`,
+        quantity: item.product_instance?.qty || item.qty || 0,
+        image: item.product_instance?.image || '',
+      })),
       items: order.total_item,
       customer: {
         name: order.customer_email,

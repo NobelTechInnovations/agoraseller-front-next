@@ -14,7 +14,10 @@ const geistMono = Geist_Mono({
 export const metadata = {
   title: "SellOnGeniezy - Start Your Selling Journey",
   description: "Create your account to start selling on Geniezy. Grow your business faster with our seller platform.",
-  themeColor: "#6800cd"
+};
+
+export const viewport = {
+  themeColor: "#6800cd",
 };
 
 export default function RootLayout({ children }) {

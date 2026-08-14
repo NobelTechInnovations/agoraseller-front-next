@@ -348,7 +348,7 @@ export default function Home() {
                 <div key={testimonials[currentTestimonial].id} className="flex flex-col md:flex-row items-center md:items-start gap-8">
                   <div className="w-24 h-24 md:w-32 md:h-32 rounded-full overflow-hidden flex-shrink-0 border-4 border-white shadow-lg">
                     <img 
-                      src={testimonials[currentTestimonial].image || "https://via.placeholder.com/150"} 
+                      src={testimonials[currentTestimonial].image || "https://placehold.co/150"}
                       alt={testimonials[currentTestimonial].name}
                       width={150}
                       height={150}
