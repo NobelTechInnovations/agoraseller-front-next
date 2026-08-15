@@ -73,9 +73,14 @@ export default function OrdersPage() {
       })),
       items: order.total_item,
       customer: {
-        name: order.customer_email,
-        phone: '', // Add phone if available
-        address: '', // Add address if available
+        // order.orderCustomer is now populated by the backend (a snapshot
+        // of the buyer's name/phone/address taken at checkout time) —
+        // previously never fetched at all, so this always showed blank.
+        name: order.orderCustomer?.name || order.customer_email,
+        phone: order.orderCustomer?.phone || '',
+        address: order.orderCustomer?.address
+          ? `${order.orderCustomer.address}${order.orderCustomer.pincode ? ' - ' + order.orderCustomer.pincode : ''}`
+          : '',
       },
       weight: '', // Add weight if available
       fulfilment: status.toUpperCase(), // Convert status to uppercase for display

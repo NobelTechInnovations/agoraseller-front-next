@@ -3,10 +3,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { sendOTP, verifyOTP } from "../../services/api";
+import { sendOTP } from "../../services/api";
 import { useRouter } from "next/navigation";
 import CryptoJS from "crypto-js";
-import { useSession } from "next-auth/react";
+import { useSession, signIn, getSession } from "next-auth/react";
 
 export default function Home() {
   const router = useRouter();
@@ -52,7 +52,14 @@ export default function Home() {
     }
   };
 
-  // Handle OTP verification
+  // Handle OTP verification — goes through NextAuth's credentials provider
+  // (auth: 'seller', see app/api/auth/[...nextauth]/route.js) so a real
+  // session gets established. This previously called the raw verifyOTP()
+  // API helper directly and checked a `data.status` field that the API
+  // response never actually has (it returns `success`, not `status`) — the
+  // Continue button could never succeed, and even if that check had been
+  // fixed, no NextAuth session would exist afterward since signIn() was
+  // never called at all. Both are fixed here in one pass.
   const handleContinue = async () => {
     if (!otp || otp.trim().length === 0) {
       setError("Please enter the OTP");
@@ -63,21 +70,23 @@ export default function Home() {
     setError("");
 
     try {
-      const data = await verifyOTP(phoneNumber, otp);
-      const secretKey = "24_geniezy_secret"; // keep it hidden
-      const encryptedPhone = CryptoJS.AES.encrypt(phoneNumber, secretKey).toString();
+      const result = await signIn("credentials", {
+        phone: phoneNumber,
+        otp,
+        auth: "seller",
+        redirect: false,
+      });
 
-      console.log(data);
-      if (data.status) {
-        // Save the phone number in localStorage/sessionStorage for the registration form
+      if (result?.ok) {
         sessionStorage.setItem('verified_phone', phoneNumber);
-        if(data.isNewUser === true){
+        const session = await getSession();
+        if (session?.user?.isNewUser) {
           router.push(`/onboarding`);
-        }else{
+        } else {
           router.push(`/store-manage`);
         }
       } else {
-        setError(data.message || "Invalid OTP. Please try again.");
+        setError("Invalid OTP. Please try again.");
       }
     } catch (err) {
       setError("Failed to verify OTP. Please try again.");

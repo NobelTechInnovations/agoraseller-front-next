@@ -62,6 +62,7 @@ export default function AdminLayout({ children }) {
     { text: 'Customers', icon: <PeopleIcon />, path: '/admin/dashboard/customers' },
     { text: 'Drivers', icon: <PeopleIcon />, path: '/admin/dashboard/drivers' },
     { text: 'Sellers', icon: <PeopleIcon />, path: '/admin/dashboard/sellers' },
+    { text: 'Analytics', icon: <AssessmentIcon />, path: '/admin/dashboard/analytics' },
   ];
 
   const getPageTitle = () => {

@@ -3,7 +3,7 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { HiHome } from 'react-icons/hi';
 import { BsListTask, BsBox, BsPlusCircle } from 'react-icons/bs';
-import { MdInventory2, MdPayments, MdWarehouse } from 'react-icons/md';
+import { MdInventory2, MdPayments, MdWarehouse, MdInsights } from 'react-icons/md';
 import { IoStatsChart } from 'react-icons/io5';
 import { RiAdvertisementLine } from 'react-icons/ri';
 import { FaHandshake } from 'react-icons/fa';
@@ -44,6 +44,11 @@ const Sidebar = () => {
       name: 'Orders',
       href: '/store-manage/orders',
       icon: BsBox
+    },
+    {
+      name: 'Insights',
+      href: '/store-manage/analytics',
+      icon: MdInsights
     },
     {
       name: 'Payments',

@@ -1,9 +1,223 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Icon } from '@iconify/react';
 import Link from 'next/link';
 import { Suspense } from 'react';
+import { useSession } from 'next-auth/react';
+import axiosInstance from '../../utils/axios';
+
+// Real, backend-wired keyword bidding (Phase 4, M5) — separate from the
+// "Sale Events" section below it, which remains sample/mock UI (a distinct,
+// not-yet-built promotional-events feature). This section lets a seller bid
+// on a search keyword for one of their own products; the backend enforces
+// product ownership and caps how much a bid can move ranking (relevance
+// always keeps at least 70% of the weight), and shows a plain-language
+// suggested bid range instead of just a blank input.
+function KeywordBiddingSection() {
+  const { data: session } = useSession();
+  const [products, setProducts] = useState([]);
+  const [bids, setBids] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState({ productId: '', keyword: '', bidAmount: '' });
+  const [suggestion, setSuggestion] = useState(null);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState(null);
+
+  const authHeaders = () => ({ headers: { Authorization: `Bearer ${session?.accessToken}` } });
+
+  const fetchData = async () => {
+    if (!session?.accessToken) return;
+    try {
+      setLoading(true);
+      const [productsRes, bidsRes] = await Promise.all([
+        axiosInstance.get('/v1/seller/product', authHeaders()),
+        axiosInstance.get('/v1/seller/bids', authHeaders()),
+      ]);
+      if (productsRes.data.success) setProducts(productsRes.data.data.products || []);
+      if (bidsRes.data.success) setBids(bidsRes.data.data || []);
+    } catch (err) {
+      console.error('Error fetching bidding data:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.accessToken]);
+
+  const fetchSuggestion = async (keyword) => {
+    if (!keyword || keyword.trim().length < 2) { setSuggestion(null); return; }
+    try {
+      setSuggestLoading(true);
+      const res = await axiosInstance.get(`/v1/seller/bids/suggest?keyword=${encodeURIComponent(keyword.trim())}`, authHeaders());
+      if (res.data.success) setSuggestion(res.data.data);
+    } catch (err) {
+      setSuggestion(null);
+    } finally {
+      setSuggestLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!form.productId || !form.keyword || !form.bidAmount) return;
+    try {
+      setSaving(true);
+      setMessage(null);
+      const res = await axiosInstance.post('/v1/seller/bids', {
+        productId: form.productId,
+        keyword: form.keyword,
+        bidAmount: Number(form.bidAmount),
+      }, authHeaders());
+      if (res.data.success) {
+        setMessage({ type: 'success', text: 'Bid saved.' });
+        setForm({ productId: '', keyword: '', bidAmount: '' });
+        setSuggestion(null);
+        fetchData();
+      }
+    } catch (err) {
+      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to save bid.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async (bidId) => {
+    try {
+      await axiosInstance.patch(`/v1/seller/bids/${bidId}/toggle`, {}, authHeaders());
+      fetchData();
+    } catch (err) {
+      console.error('Error toggling bid:', err);
+    }
+  };
+
+  const productTitle = (productId) => {
+    const p = products.find((pr) => pr.product_id === productId);
+    return p?.descriptions?.[0]?.title || productId;
+  };
+
+  return (
+    <div className="bg-white rounded-lg border border-gray-200 p-4 mb-6">
+      <div className="mb-4">
+        <h2 className="text-lg font-semibold text-gray-800">Keyword Bidding</h2>
+        <p className="text-sm text-gray-600">
+          Bid on a search keyword to boost one of your products&apos; ranking in search results.
+          Bids never override relevance completely — they nudge ranking within a capped range.
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4 items-end">
+        <div>
+          <label className="text-xs text-gray-600 block mb-1">Product</label>
+          <select
+            value={form.productId}
+            onChange={(e) => setForm((f) => ({ ...f, productId: e.target.value }))}
+            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
+            required
+          >
+            <option value="">Select a product</option>
+            {products.map((p) => (
+              <option key={p.product_id} value={p.product_id}>
+                {p.descriptions?.[0]?.title || p.product_id}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="text-xs text-gray-600 block mb-1">Keyword</label>
+          <input
+            type="text"
+            value={form.keyword}
+            onChange={(e) => setForm((f) => ({ ...f, keyword: e.target.value }))}
+            onBlur={(e) => fetchSuggestion(e.target.value)}
+            placeholder="e.g. turmeric powder"
+            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
+            required
+          />
+        </div>
+        <div>
+          <label className="text-xs text-gray-600 block mb-1">Bid Amount</label>
+          <input
+            type="number"
+            min="0"
+            value={form.bidAmount}
+            onChange={(e) => setForm((f) => ({ ...f, bidAmount: e.target.value }))}
+            placeholder="₹"
+            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
+            required
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="bg-blue-600 hover:bg-blue-700 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+        >
+          {saving ? 'Saving...' : 'Save Bid'}
+        </button>
+      </form>
+
+      {suggestLoading && <p className="text-xs text-gray-400 mb-3">Checking suggested range...</p>}
+      {suggestion && (
+        <div className="mb-4 px-3 py-2 bg-blue-50 border border-blue-100 rounded text-sm text-blue-900">
+          Suggested bid: <strong>₹{suggestion.suggested_min}–₹{suggestion.suggested_max}</strong>
+          <p className="text-xs text-blue-700 mt-1">{suggestion.explanation}</p>
+        </div>
+      )}
+      {message && (
+        <div className={`mb-4 px-3 py-2 rounded text-sm ${message.type === 'success' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>
+          {message.text}
+        </div>
+      )}
+
+      <h3 className="text-sm font-medium text-gray-700 mb-2">Your Bids</h3>
+      {loading ? (
+        <p className="text-sm text-gray-400">Loading...</p>
+      ) : bids.length === 0 ? (
+        <p className="text-sm text-gray-400">No bids yet — create one above to boost a product for a keyword.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-gray-500 border-b border-gray-200">
+                <th className="py-2">Product</th>
+                <th className="py-2">Keyword</th>
+                <th className="py-2">Bid Amount</th>
+                <th className="py-2">Status</th>
+                <th className="py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {bids.map((bid) => (
+                <tr key={bid._id} className="border-b border-gray-100">
+                  <td className="py-2">{productTitle(bid.product_id)}</td>
+                  <td className="py-2">{bid.keyword}</td>
+                  <td className="py-2">₹{bid.bid_amount}</td>
+                  <td className="py-2">
+                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${bid.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
+                      {bid.status}
+                    </span>
+                  </td>
+                  <td className="py-2">
+                    <button
+                      onClick={() => handleToggle(bid._id)}
+                      className="text-blue-600 hover:underline text-xs font-medium"
+                    >
+                      {bid.status === 'active' ? 'Pause' : 'Activate'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function AdvertisementPage() {
   const [activeTab, setActiveTab] = useState('ongoing');
@@ -64,6 +278,8 @@ export default function AdvertisementPage() {
           </div>
         </div>
       </div>
+
+      <KeywordBiddingSection />
 
       {/* Tabs */}
       <div className="bg-white rounded-lg border border-gray-200 mb-6">
