@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import Logo from './brand/Logo';
 
 export default function Header({ onLoginClick }) {
 
@@ -18,7 +19,7 @@ export default function Header({ onLoginClick }) {
         <div className="flex items-center">
           <Link href="/" className="flex items-center">
           
-            <span className="text-xl font-bold text-white"> Seller Hub <span className="text-xs text-secondary ">by Geniezy</span></span>
+            <Logo variant="white" className="h-8 w-auto" label="Seller" />
           </Link>
           <nav className="hidden md:flex space-x-8 ml-12">
             {/* <Link href="/learn" className="text-white/90 hover:text-white transition-colors">Learn</Link> */}

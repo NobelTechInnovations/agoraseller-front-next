@@ -1,1294 +1,893 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { use } from 'react';
-import axiosInstance from '../../../../../utils/axios';
-import { getSession } from 'next-auth/react';
-import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { Icon } from '@iconify/react';
 import Select from 'react-select';
+import CreatableSelect from 'react-select/creatable';
 import S3Image from '../../../../../components/S3Image';
+import { PageLoader, Spinner } from '../../../../../components/ui/Loader';
+import { apiError } from '../../../../../utils/apiError';
+import { checkFile, uploadFile } from '../../../../../utils/uploadImage';
+import productApi from '../../../_components/api';
+import HtmlDescriptionField, { HTML_DESCRIPTION_MAX } from '../../../_components/HtmlDescriptionField';
+import { StatusBadge, STATUS, btn, discountPct } from '../../../_components/productUi';
+import { usePayoutEstimates, PayoutBreakdown, YouReceiveLine } from '../../../../../components/inventory/PayoutEstimate';
+import { useAiAvailable, AiWriteButton, keywordsText, keywordsList } from '../../../_components/aiWrite';
 
-// Image Skeleton Component
-const ImageSkeleton = () => (
-  <div className="animate-pulse">
-    <div className="bg-gray-200 rounded-lg w-full aspect-square"></div>
-  </div>
-);
+const MAX_PHOTOS = 7;
+const LISTINGS = '/store-manage/inventory/listing';
+const GENERIC = ['generic', 'generic product', 'unbranded', 'no brand'];
+const isGeneric = (b) => GENERIC.includes(String(b || '').trim().toLowerCase());
 
-// Gallery Skeleton Component
-const GallerySkeleton = () => (
-  <div className="grid grid-cols-2 gap-2">
-    {[1, 2, 3, 4].map((index) => (
-      <div key={index} className="animate-pulse">
-        <div className="bg-gray-200 rounded-lg w-full aspect-square"></div>
-      </div>
-    ))}
-  </div>
-);
+const inputCls = (bad) => `mt-1 block w-full border ${bad ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`;
+const selectStyles = (bad) => ({
+  control: (base) => ({ ...base, borderColor: bad ? '#EF4444' : '#111827', '&:hover': { borderColor: bad ? '#EF4444' : '#111827' } }),
+  menu: (base) => ({ ...base, zIndex: 50 }),
+});
 
-// Category Hierarchy Skeleton
-const CategoryHierarchySkeleton = () => (
-  <div className="mb-6">
-    <div className="h-6 w-24 bg-gray-200 rounded mb-2"></div>
-    <div className="flex items-center gap-2">
-      {[1, 2, 3].map((item) => (
-        <div key={item} className="flex items-center">
-          <div className="h-4 w-24 bg-gray-200 rounded"></div>
-          {item < 3 && <span className="mx-2">{'>'}</span>}
+const keyOf = (attrs) => Object.keys(attrs).sort().map((k) => `${k}=${attrs[k]}`).join('|');
+const comboLabel = (attrs) => Object.entries(attrs).map(([k, v]) => `${k}: ${v}`).join(' · ');
+const str = (v) => (v === null || v === undefined ? '' : String(v));
+const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
+
+// Older descriptions hold HTML; the seller edits (and we store) plain text with line breaks.
+function htmlToText(value) {
+  const s = String(value || '');
+  if (!/<\/?[a-zA-Z][^>]*>/.test(s)) return s;
+  return s
+    .replace(/<li[^>]*>/gi, '• ').replace(/<\/li>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h[1-6]|ul|ol)>/gi, '\n')
+    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/*
+ * Variants after the seller changes the chosen options. Not every size comes in
+ * every colour, so this doesn't rebuild the whole grid: it drops variants that
+ * use an option that was unticked, and adds rows only for a newly ticked
+ * option (or the whole grid when a new kind of option, e.g. Colour, is added).
+ * A variant that comes back gets its saved price and stock again.
+ */
+function reconcileCombos(selections, names, current, saved) {
+  const chosen = names.filter((n) => selections[n]?.length);
+  if (!chosen.length) return [];
+  let grid = [{}];
+  for (const n of chosen) grid = grid.flatMap((r) => selections[n].map((v) => ({ ...r, [n]: v })));
+  const order = new Map(grid.map((a, i) => [keyOf(a), i]));
+
+  const shape = (list) => (list[0] ? Object.keys(list[0].attrs).sort().join('|') : '');
+  const newShape = current.length === 0 || shape(current) !== [...chosen].sort().join('|');
+  const kept = newShape ? [] : current.filter((c) => order.has(c.key));
+  const used = Object.fromEntries(chosen.map((n) => [n, new Set(kept.map((c) => c.attrs[n]))]));
+  const pool = [...current, ...saved.filter((x) => !current.some((c) => c.key === x.key))];
+  const have = new Set(kept.map((c) => c.key));
+
+  const added = [];
+  for (const attrs of grid) {
+    const key = keyOf(attrs);
+    if (have.has(key)) continue;
+    if (!newShape && !chosen.some((n) => !used[n].has(attrs[n]))) continue; // a variant the seller doesn't sell
+    const exact = pool.find((c) => c.key === key);
+    if (exact) { added.push({ ...exact }); continue; }
+    // same price as the variant it grew from (e.g. "S" → "S · Black"); stock starts empty
+    const near = pool.find((c) => Object.entries(c.attrs).every(([k, v]) => attrs[k] === v))
+      || pool.find((c) => Object.entries(attrs).every(([k, v]) => c.attrs[k] === v));
+    added.push({ key, attrs, price: near?.price ?? '', stock: '', images: [] });
+  }
+  return [...kept, ...added].sort((a, b) => order.get(a.key) - order.get(b.key));
+}
+
+function formFrom(base, details) {
+  const en = details.descriptions?.find((d) => d.language === 'en') || details.descriptions?.[0] || {};
+  const combos = (details.combinations || []).map((c) => {
+    const attrs = Object.fromEntries(Object.entries(c.variant || {}).map(([k, v]) => [k, v?.value ?? v]));
+    return { key: keyOf(attrs), attrs, price: str(c.price), stock: str(c.stock), images: c.imageUrl || [] };
+  });
+  // The options in use: the saved variation set plus anything a variant uses.
+  const selections = {};
+  const add = (k, v) => {
+    selections[k] = selections[k] || [];
+    if (v !== undefined && v !== null && !selections[k].includes(v)) selections[k].push(v);
+  };
+  (details.variations?.attributes || []).forEach((a) => a.values.forEach((v) => add(a.name, v.value)));
+  combos.forEach((c) => Object.entries(c.attrs).forEach(([k, v]) => add(k, v)));
+  const brandDetails = details.meta?.brand_details || {};
+  return {
+    title: en.title || base.title || '',
+    description: htmlToText(en.description),
+    htmlDescription: en.html_description || '',
+    metaTitle: en.meta_title || '',
+    metaDescription: en.meta_description || '',
+    keywords: keywordsText(en.meta_details),
+    photos: [details.images?.thumbnail_image, ...(details.images?.gallery_images || [])].filter(Boolean),
+    attrs: Object.fromEntries((details.meta?.attributes || []).filter((a) => a?.name).map((a) => [a.name, a.value ?? ''])),
+    brand: brandDetails.name || details.brand || '',
+    manufacturer: brandDetails.manufacturer || '',
+    packer: brandDetails.packer || '',
+    mrp: str(details.price?.mrp),
+    price: str(details.price?.selling_price),
+    stock: str(details.meta?.stock ?? ''),
+    weight: str(details.meta?.weight ?? ''),
+    hasVariations: Boolean(details.meta?.has_variations || combos.length),
+    selections,
+    combos,
+  };
+}
+
+// The parts of the form whose change sends a live product back to review.
+const contentOf = (f) => JSON.stringify([
+  f.title.trim(), f.description.trim(), f.htmlDescription.trim(), f.metaTitle.trim(), f.metaDescription.trim(), keywordsList(f.keywords),
+  f.photos, f.attrs, f.brand.trim(), f.manufacturer.trim(), f.packer.trim(),
+  f.weight === '' ? null : Number(f.weight), f.hasVariations, f.hasVariations ? f.combos.map((c) => c.key).sort() : [],
+]);
+
+/** The banner after a save, from the product's status and its automatic check. */
+function savedBanner(d, before) {
+  const st = d?.status;
+  if (st === 'published') return { tone: 'ok', text: before === 'published' ? 'Saved. Your changes are live.' : 'Saved. Your product is live.' };
+  if (st === 'varification_failed') return { tone: 'error', text: 'Saved, but it can’t go live yet. Change the points shown in the note, then save again.' };
+  if (st === 'in-review') {
+    if (d.review?.state === 'checking') return { tone: 'ok', text: 'Saved. Checking your listing now; this page updates when it’s done.' };
+    return { tone: 'ok', text: `Saved. ${d.review?.message || 'Your listing is being checked.'}` };
+  }
+  return { tone: 'ok', text: 'Saved.' };
+}
+
+function Section({ title, hint, children, right }) {
+  return (
+    <>
+      <div className="col-span-2 mt-6 flex items-start justify-between gap-4 bg-gray-100 p-4 first:mt-0">
+        <div>
+          <h4 className="font-medium text-gray-800">{title}</h4>
+          {hint ? <p className="text-sm text-gray-600">{hint}</p> : null}
         </div>
-      ))}
-    </div>
-  </div>
-);
-
-// Product Details Skeleton
-const ProductDetailsSkeleton = () => (
-  <div className="mb-8">
-    <div className="h-5 w-32 bg-gray-200 rounded mb-2"></div>
-    <div className="h-8 w-3/4 bg-gray-200 rounded mb-4"></div>
-  </div>
-);
-
-// Attributes Section Skeleton
-const AttributesSkeleton = () => (
-  <div className="grid grid-cols-2 gap-6">
-    <div className="col-span-2 bg-gray-100 p-4">
-      <div className="h-6 w-40 bg-gray-200 rounded mb-2"></div>
-      <div className="h-4 w-64 bg-gray-200 rounded"></div>
-    </div>
-    {[1, 2, 3, 4].map((item) => (
-      <div key={item} className="col-span-1">
-        <div className="h-5 w-32 bg-gray-200 rounded mb-2"></div>
-        <div className="h-10 w-full bg-gray-200 rounded"></div>
+        {right}
       </div>
-    ))}
-  </div>
-);
+      {children}
+    </>
+  );
+}
 
-// Add new loading spinner component
-const LoadingSpinner = () => (
-  <div className="flex items-center justify-center">
-    <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500"></div>
-  </div>
-);
+const Err = ({ children }) => (children ? <p data-field-error className="mt-1 text-sm text-red-600">{children}</p> : null);
 
-const ProductDetailsPage = ({ params }) => {
-  const router = useRouter();
-  const unwrappedParams = use(params);
-  const { productId, sellerid } = unwrappedParams;
-  // Add product state
-  const [product, setProduct] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [imageUrls, setImageUrls] = useState({
-    thumbnail: '',
-    gallery: []
-  });
-  const [imageLoading, setImageLoading] = useState({
-    thumbnail: true,
-    gallery: true
-  });
+export default function EditProductPage({ params }) {
+  const { productId } = use(params);
 
-  // Form state
-  const [attributeValues, setAttributeValues] = useState({});
-  const [variantSelections, setVariantSelections] = useState({});
-  const [variantCombinations, setVariantCombinations] = useState([]);
+  const [base, setBase] = useState(null);
+  const [details, setDetails] = useState(null);
+  const [form, setForm] = useState(null);
+  const [initial, setInitial] = useState(null);
+  const [loadError, setLoadError] = useState('');
   const [errors, setErrors] = useState({});
-  const [mrpPrice, setMrpPrice] = useState('');
-  const [wdrpPrice, setWdrpPrice] = useState('');
-  const [sellingPrice, setSellingPrice] = useState('');
-  const [stockQty, setStockQty] = useState('');
-  const [productWeight, setProductWeight] = useState('');
-  const [brand, setBrand] = useState('');
-  const [brandDocument, setBrandDocument] = useState(null);
-  const [brandDocumentError, setBrandDocumentError] = useState('');
-  const [manufacturer, setManufacturer] = useState('');
-  const [packer, setPacker] = useState('');
-  const [categoryPath, setCategoryPath] = useState('');
-  const [isGeneratingCombinations, setIsGeneratingCombinations] = useState(false);
-  const [hasVariations, setHasVariations] = useState(false);
-  
-
-
-  // Initialize S3 client
-  const s3Client = new S3Client({
-    region: process.env.NEXT_PUBLIC_AWS_REGION,
-    credentials: {
-      accessKeyId: process.env.NEXT_PUBLIC_AWS_ACCESS_KEY,
-      secretAccessKey: process.env.NEXT_PUBLIC_AWS_SECRET_KEY,
-    },
+  const [saving, setSaving] = useState(false);
+  const [banner, setBanner] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(0);
+  const [photoError, setPhotoError] = useState('');
+  const [comboBusy, setComboBusy] = useState({});
+  const [brandDoc, setBrandDoc] = useState(null); // { name, url } once uploaded
+  const [docBusy, setDocBusy] = useState(false);
+  const aiAvailable = useAiAvailable();
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiUndo, setAiUndo] = useState(null); // the form before "Write with AI", for Undo
+  const watchRef = useRef(null);
+  // What the seller receives after Oykloom's fees, for the price (or each variant's price).
+  const payout = usePayoutEstimates({
+    prices: form?.hasVariations ? (form?.combos || []).map((c) => c.price) : [form?.price],
+    weightG: form?.weight,
+    categoryId: details?.category_id?._id || base?.category?._id,
   });
+  const topRef = useRef(null);
 
-  // Function to get pre-signed URL
-  const getPresignedUrl = async (key) => {
+  const load = useCallback(async () => {
+    setLoadError('');
     try {
-      const command = new GetObjectCommand({
-        Bucket: process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME,
-        Key: key,
-      });
-      return await getSignedUrl(s3Client, command, { expiresIn: 3600 }); // URL expires in 1 hour
-    } catch (error) {
-      console.error('Error generating pre-signed URL:', error);
+      const [b, d] = await Promise.all([productApi.get(productId), productApi.details(productId)]);
+      const f = formFrom(b, d);
+      setBase(b);
+      setDetails(d);
+      setForm(f);
+      setInitial(f);
+      setBrandDoc(null);
+      return d;
+    } catch (err) {
+      setLoadError(apiError(err, 'Could not load this product'));
       return null;
     }
-  };
-
-  // Function to extract key from S3 URL
-  const getKeyFromUrl = (url) => {
-    try {
-      const urlObj = new URL(url);
-      return decodeURIComponent(urlObj.pathname.substring(1)); // Remove leading slash and decode
-    } catch (error) {
-      console.error('Error parsing S3 URL:', error);
-      return null;
-    }
-  };
-
-  // Function to convert S3 URL to our API URL
-  const getApiImageUrl = (s3Url) => {
-    const key = getKeyFromUrl(s3Url);
-    if (!key) return null;
-    return `/api/images/${key}`;
-  };
-
-  const handleAttributeChange = (attributeName, value) => {
-    setAttributeValues(prev => ({
-      ...prev,
-      [attributeName]: value
-    }));
-    if (errors[attributeName]) {
-      setErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors[attributeName];
-        return newErrors;
-      });
-    }
-  };
-
-  // Function to generate combinations
-  const generateCombinations = (selections) => {
-    if (!selections || typeof selections !== 'object') {
-      console.warn("Invalid selections object passed to generateCombinations:", selections);
-      return [];
-    }
-
-    const attributes = Object.keys(selections).filter(key => 
-      selections[key] && Array.isArray(selections[key]) && selections[key].length > 0
-    );
-    
-    if (attributes.length === 0) return [];
-
-    const combinations = [{}];
-    for (const attribute of attributes) {
-      const values = selections[attribute];
-      if (!Array.isArray(values)) continue;
-      
-      const newCombinations = [];
-      for (const combination of combinations) {
-        for (const value of values) {
-          if (value === undefined || value === null) continue;
-          
-          newCombinations.push({
-            ...combination,
-            [attribute]: value
-          });
-        }
-      }
-      combinations.splice(0, combinations.length, ...newCombinations);
-    }
-
-    return combinations.map(combo => ({
-      ...combo,
-      price: '',
-      quantity: '',
-      image: null
-    }));
-  };
-
-  // Function to format variant options for react-select
-  const formatVariantOptions = (attribute) => {
-    if (!attribute || !attribute.options || !Array.isArray(attribute.options)) {
-      return [];
-    }
-    
-    return attribute.options
-      .filter(option => option && option.value) // Filter out invalid options
-      .map(option => ({
-        value: option.value,
-        label: option.name || option.value,
-        color: attribute.name && attribute.name.toLowerCase() === 'color' ? option.value : null,
-        name: option.name || option.value
-      }));
-  };
-
-  // Custom styles for react-select
-  const customStyles = {
-    control: (base) => ({
-      ...base,
-      borderColor: '#111827',
-      '&:hover': {
-        borderColor: '#111827'
-      }
-    }),
-    option: (base, { data }) => ({
-      ...base,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '0.5rem',
-      ...(data.color && {
-        '&::before': {
-          content: '""',
-          display: 'block',
-          width: '1rem',
-          height: '1rem',
-          backgroundColor: data.color,
-          borderRadius: '0.25rem',
-          border: '1px solid #e5e7eb'
-        }
-      })
-    }),
-    multiValue: (base, { data }) => ({
-      ...base,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '0.25rem',
-      backgroundColor: '#f3f4f6',
-      ...(data.color && {
-        '&::before': {
-          content: '""',
-          display: 'block',
-          width: '0.75rem',
-          height: '0.75rem',
-          backgroundColor: data.color,
-          borderRadius: '0.25rem',
-          border: '1px solid #e5e7eb'
-        }
-      })
-    })
-  };
-
-  // Update handleVariantChange
-  const handleVariantChange = async (attributeName, selectedOptions) => {
-    if (!attributeName || !Array.isArray(selectedOptions)) {
-      console.warn("Invalid arguments to handleVariantChange:", { attributeName, selectedOptions });
-      return;
-    }
-    
-    const newSelections = {
-      ...variantSelections,
-      [attributeName]: selectedOptions.map(option => option?.value).filter(Boolean)
-    };
-    setVariantSelections(newSelections);
-    
-    if (errors[attributeName]) {
-      setErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors[attributeName];
-        return newErrors;
-      });
-    }
-    
-    // Show loading state
-    setIsGeneratingCombinations(true);
-    
-    try {
-      // Add artificial delay to show loading state (remove in production)
-      await new Promise(resolve => setTimeout(resolve, 500));
-      
-      // Generate new combinations
-      setVariantCombinations(generateCombinations(newSelections));
-    } catch (error) {
-      console.error("Error generating combinations:", error);
-    } finally {
-      // Hide loading state
-      setIsGeneratingCombinations(false);
-    }
-  };
-
-  // Handle combination value change
-  const handleCombinationChange = (index, field, value) => {
-    const newCombinations = [...variantCombinations];
-    newCombinations[index] = {
-      ...newCombinations[index],
-      [field]: value
-    };
-    setVariantCombinations(newCombinations);
-  };
-
-  // Add function to delete combination
-  const handleDeleteCombination = (indexToDelete) => {
-    setVariantCombinations(prev => prev.filter((_, index) => index !== indexToDelete));
-  };
-
-  // Update predefinedBrands format for react-select
-  const predefinedBrands = [
-    { value: '', label: 'Select Brand', isDisabled: true },
-    { value: 'generic', label: 'Generic Product' },
-    { value: 'samsung', label: 'Samsung' },
-    { value: 'apple', label: 'Apple' },
-    { value: 'nokia', label: 'Nokia' },
-    { value: 'mi', label: 'Mi' },
-  ];
-
-  // Handle brand document upload
-  const handleBrandDocumentUpload = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) { // 5MB limit
-        setBrandDocumentError('File size should be less than 5MB');
-        setBrandDocument(null);
-        return;
-      }
-      if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
-        setBrandDocumentError('Only PDF, JPEG, and PNG files are allowed');
-        setBrandDocument(null);
-        return;
-      }
-      setBrandDocument(file);
-      setBrandDocumentError('');
-    }
-  };
-
-  const validateForm = () => {
-    const newErrors = {};
-    
-    // Always validate base pricing
-    if (!mrpPrice) newErrors.mrpPrice = "MRP price is required";
-    else if (isNaN(mrpPrice) || Number(mrpPrice) <= 0) newErrors.mrpPrice = "MRP price must be a positive number";
-    
-    if (!sellingPrice) newErrors.sellingPrice = "Selling price is required";
-    else if (isNaN(sellingPrice) || Number(sellingPrice) <= 0) newErrors.sellingPrice = "Selling price must be a positive number";
-    else if (Number(sellingPrice) > Number(mrpPrice)) newErrors.sellingPrice = "Selling price cannot be greater than MRP price";
-    
-    // Validate stock only if no variations
-    if (!hasVariations) {
-      if (!stockQty) newErrors.stockQty = "Stock quantity is required";
-      else if (isNaN(stockQty) || Number(stockQty) < 0 || !Number.isInteger(Number(stockQty))) {
-        newErrors.stockQty = "Stock quantity must be a non-negative integer";
-      }
-    }
-    
-    if (productWeight && (isNaN(productWeight) || Number(productWeight) <= 0)) {
-      newErrors.productWeight = "Product weight must be a positive number";
-    }
-
-    // Validate variations if enabled
-    if (hasVariations) {
-      // Validate required variant attributes
-      product?.attributes
-        ?.filter(attr => attr.type === 'variant' && attr.isRequired)
-        .forEach(attr => {
-          if (!variantSelections[attr.name] || variantSelections[attr.name].length === 0) {
-            newErrors[attr.name] = `At least one ${attr.name} must be selected`;
-          }
-        });
-
-      // Validate combinations if any exist
-      if (variantCombinations.length > 0) {
-        variantCombinations.forEach((combo, index) => {
-          if (!combo.price || combo.price.trim() === '') {
-            newErrors[`combination_${index}_price`] = 'Price is required for all variations';
-          } else if (Number(combo.price) > Number(mrpPrice)) {
-            newErrors[`combination_${index}_price`] = 'Variation price cannot be greater than base MRP';
-          }
-          if (!combo.quantity || combo.quantity.trim() === '') {
-            newErrors[`combination_${index}_quantity`] = 'Quantity is required for all variations';
-          }
-        });
-      }
-    }
-    
-    // Add brand validation
-    if (!brand) {
-      newErrors.brand = "Brand selection is required";
-    }
-    
-    if (brand && brand !== 'generic' && !brandDocument) {
-      newErrors.brandDocument = "Brand authorization document is required";
-    }
-    
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-  
-  const handleSaveAndNext = async () => {
-    if (!validateForm()) return;
-    
-    try {
-      const session = await getSession();
-      
-      // Prepare the payload
-      const payload = {
-        productId: product?.product_id || productId,
-        categoryId: product?.category_id?._id,
-        
-        // Attributes as array of objects with detailed info
-        attributes: Object.entries(attributeValues).map(([attrName, attrValue]) => {
-          // Find the attribute by name - add null check for product.attributes
-          const attribute = product?.attributes?.find(attr => attr.name === attrName);
-          // Find option ID if it's a selection
-          let optionId = null;
-          if (attribute && attribute.options && attribute.options.length > 0) {
-            const option = attribute.options.find(opt => opt.value === attrValue);
-            if (option) optionId = option._id;
-          }
-          
-          return {
-            attributeId: attribute?._id,
-            name: attrName,
-            value: attrValue,
-            optionId: optionId
-          };
-        }),
-        
-        // Pricing in a nested object
-        pricing: {
-          mrp: parseFloat(mrpPrice) || 0,
-          selling_price: parseFloat(sellingPrice) || 0,
-          wdrp: parseFloat(wdrpPrice) || 0
-        },
-        
-        // Stock quantity if no variations
-        stock: !hasVariations ? parseInt(stockQty, 10) || 0 : null,
-        
-        // Product details
-        weight: parseFloat(productWeight) || null,
-        
-        // Brand info in a nested object
-        brand: {
-          name: brand,
-          manufacturer: manufacturer || null,
-          packer: packer || null,
-          // Keep existing document URL if document hasn't changed
-          documentUrl: brandDocument?.name?.includes('Existing document') 
-            ? product?.meta?.brand_details?.documentUrl 
-            : null // We'll upload new document separately if needed
-        },
-        
-        // Variations flag
-        hasVariations: hasVariations
-      };
-      
-      // Add variations if enabled
-      if (hasVariations && product?.attributes) {
-        payload.variations = {
-          // Include attribute IDs and option IDs for variations
-          attributes: Object.keys(variantSelections).map(attrName => {
-            const attribute = product.attributes.find(attr => attr?.name === attrName);
-            return {
-              attributeId: attribute?._id,
-              name: attrName,
-              values: variantSelections[attrName].map(value => {
-                const option = attribute?.options?.find(opt => opt.value === value);
-                return {
-                  optionId: option?._id,
-                  value: value
-                };
-              })
-            };
-          }),
-          combinations: variantCombinations.map(combo => {
-            // Extract variation attributes with their IDs
-            const variantData = {};
-            Object.entries(combo)
-              .filter(([key]) => key !== 'price' && key !== 'quantity' && key !== 'image')
-              .forEach(([attrName, value]) => {
-                const attribute = product.attributes.find(attr => attr?.name === attrName);
-                const option = attribute?.options?.find(opt => opt.value === value);
-                
-                variantData[attrName] = {
-                  attributeId: attribute?._id,
-                  optionId: option?._id,
-                  value: value
-                };
-              });
-            
-            return {
-              variant: variantData,
-              price: parseFloat(combo.price) || 0,
-              stock: parseInt(combo.quantity, 10) || 0,
-              imageUrl: combo.imageUrl || combo.image
-            };
-          })
-        };
-      }
-      
-      // Upload new brand document if provided
-      if (brandDocument && !brandDocument.name.includes('Existing document')) {
-        // Here you would implement the document upload logic
-        // This would typically involve creating a FormData object and sending it to your API
-        // or using S3 upload functionality if available
-        console.log('Would upload new brand document here');
-      }
-      
-      console.log('Updating product details with payload:', payload);
-      
-      // Send the update request
-      const response = await axiosInstance.put(
-        `/v1/seller/product/${productId}/details`,
-        payload,
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-        }
-      );
-      
-      if (response.data.success) {
-        console.log('Product details updated successfully');
-        // Navigate back to inventory listing or next step
-        router.push(`/store-manage/inventory/listing`);
-      } else {
-        console.error('Failed to update product details:', response.data.message);
-      }
-      
-    } catch (error) {
-      console.error('Error updating product details:', error);
-    }
-  };
-
-  // Add useEffect to fetch product details and generate pre-signed URLs
-  useEffect(() => {
-    const fetchProductDetails = async () => {
-      try {
-        setLoading(true);
-        const session = await getSession();
-        
-        // FIRST: fetch the product structure with attribute definitions and options
-        const productResponse = await axiosInstance.get(`/v1/seller/product/${productId}`, {
-          headers: {
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-        });
-        
-        if (!productResponse.data.success || !productResponse.data.data.product) {
-          console.error('Failed to fetch product data');
-          setLoading(false);
-          return;
-        }
-        
-        // Store the base product data (with attribute definitions)
-        const baseProductData = productResponse.data.data.product;
-        console.log("Base product data:", baseProductData);
-        setProduct(baseProductData);
-        
-        // SECOND: fetch product details with the actual values
-        const detailsResponse = await axiosInstance.get(`/v1/seller/product/${productId}/details`, {
-          headers: {
-            Authorization: `Bearer ${session.accessToken}`,
-          },
-        });
-        
-        if (!detailsResponse.data.success || !detailsResponse.data.data.product) {
-          console.error('Failed to fetch product details');
-          setLoading(false);
-          return;
-        }
-        
-        const detailsData = detailsResponse.data.data.product;
-        console.log("Product details data:", detailsData);
-        
-        // *** Process and set the combined data ***
-        
-        // Set category info
-        if (baseProductData.category) {
-          setCategoryPath(baseProductData.category.name);
-        }
-        
-        // Set meta attribute values from product details
-        if (detailsData.meta && detailsData.meta.attributes) {
-          const metaAttributesObj = {};
-          detailsData.meta.attributes.forEach(attr => {
-            if (attr && attr.name) {
-              metaAttributesObj[attr.name] = attr.value;
-            }
-          });
-          setAttributeValues(metaAttributesObj);
-        }
-        
-        // Set brand details from product details
-        if (detailsData.meta && detailsData.meta.brand_details) {
-          const brandDetails = detailsData.meta.brand_details;
-          setBrand(brandDetails.name || '');
-          setManufacturer(brandDetails.manufacturer || '');
-          setPacker(brandDetails.packer || '');
-          
-          // If there's a document URL but no file, set a flag that it exists
-          if (brandDetails.documentUrl) {
-            setBrandDocument({ name: 'Existing document (will be preserved if not changed)' });
-          }
-        }
-        
-        // Set weight
-        if (detailsData.meta && detailsData.meta.weight) {
-          setProductWeight(detailsData.meta.weight.toString());
-        }
-        
-        // Set variations flag
-        if (detailsData.meta && detailsData.meta.has_variations) {
-          setHasVariations(true);
-          
-          // Set variant selections
-          if (detailsData.variations && detailsData.variations.attributes) {
-            const variantSelectionsObj = {};
-            detailsData.variations.attributes.forEach(attr => {
-              if (attr && attr.name && Array.isArray(attr.values)) {
-                variantSelectionsObj[attr.name] = attr.values.map(val => val.value);
-              }
-            });
-            setVariantSelections(variantSelectionsObj);
-          }
-          
-          // Set combinations
-          if (detailsData.combinations && detailsData.combinations.length > 0) {
-            const formattedCombinations = detailsData.combinations.map(combo => {
-              if (!combo || !combo.variant) return null;
-              
-              const variantData = {};
-              
-              // Extract variant attributes
-              Object.entries(combo.variant).forEach(([attrName, attrData]) => {
-                if (attrData && attrData.value) {
-                  variantData[attrName] = attrData.value;
-                }
-              });
-              
-              const price = combo.price?.$numberDecimal || combo.price || '';
-              const stock = combo.stock?.toString() || '';
-              
-              return {
-                ...variantData,
-                price: price,
-                quantity: stock,
-                image: combo.imageUrl?.[0] || null,
-              
-              };
-            }).filter(Boolean);
-            
-            setVariantCombinations(formattedCombinations);
-          }
-        } else {
-          // If no variations, set simple product pricing and stock
-          if (detailsData.price) {
-            setMrpPrice(detailsData.price.mrp?.$numberDecimal || '');
-            setSellingPrice(detailsData.price.selling_price?.$numberDecimal || '');
-            setWdrpPrice(detailsData.price.wdrp?.$numberDecimal || '');
-          }
-          if (detailsData.meta) {
-            setStockQty(detailsData.meta.stock?.toString() || '');
-          }
-        }
-        
-        // Convert S3 URLs to our API URLs for displaying images
-        // 1. For base product images
-        if (baseProductData.thumbnail_image) {
-          const thumbnailUrl = getApiImageUrl(baseProductData.thumbnail_image);
-          if (thumbnailUrl) {
-            setImageUrls(prev => ({ ...prev, thumbnail: thumbnailUrl }));
-          }
-        }
-        
-        if (baseProductData.gallery_images && Array.isArray(baseProductData.gallery_images)) {
-          const galleryUrls = baseProductData.gallery_images
-            .map(getApiImageUrl)
-            .filter(url => url);
-          setImageUrls(prev => ({ ...prev, gallery: galleryUrls }));
-        }
-        
-        // 2. Alternatively, from details data if available
-        if (!baseProductData.thumbnail_image && detailsData.images?.thumbnail_image) {
-          const thumbnailUrl = getApiImageUrl(detailsData.images.thumbnail_image);
-          if (thumbnailUrl) {
-            setImageUrls(prev => ({ ...prev, thumbnail: thumbnailUrl }));
-          }
-        }
-        
-        if ((!baseProductData.gallery_images || baseProductData.gallery_images.length === 0) && 
-            detailsData.images?.gallery_images && Array.isArray(detailsData.images.gallery_images)) {
-          const galleryUrls = detailsData.images.gallery_images
-            .map(getApiImageUrl)
-            .filter(url => url);
-          setImageUrls(prev => ({ ...prev, gallery: galleryUrls }));
-        }
-        
-      } catch (error) {
-        console.error('Error fetching product details:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchProductDetails();
   }, [productId]);
 
-  // Function to safely render variant attributes
-  const renderVariantAttributes = () => {
-    if (!product || !product.attributes) {
-      return <div className="col-span-2 p-3 bg-gray-50 text-gray-500 rounded">Loading variant attributes...</div>;
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => () => clearTimeout(watchRef.current), []);
+
+  // While the automatic check runs (usually seconds), look again until it answers.
+  const watchReview = useCallback((before, tries = 0) => {
+    clearTimeout(watchRef.current);
+    watchRef.current = setTimeout(async () => {
+      try {
+        const d = await productApi.details(productId);
+        if (d.status !== 'in-review' || d.review?.state !== 'checking') {
+          setDetails((cur) => ({ ...cur, status: d.status, review: d.review }));
+          setBanner(savedBanner(d, before));
+          return;
+        }
+      } catch { /* try again below */ }
+      if (tries < 20) watchReview(before, tries + 1);
+    }, 3000);
+  }, [productId]);
+
+  const set = (patch) => setForm((f) => ({ ...f, ...(typeof patch === 'function' ? patch(f) : patch) }));
+  const clearError = (...keys) => setErrors((e) => {
+    if (!keys.some((k) => e[k])) return e;
+    const next = { ...e };
+    keys.forEach((k) => delete next[k]);
+    return next;
+  });
+
+  const metaAttrs = useMemo(() => (base?.attributes || []).filter((a) => a.type === 'meta'), [base]);
+  const variantAttrs = useMemo(() => (base?.attributes || []).filter((a) => a.type === 'variant'), [base]);
+  const attrDef = (name) => (base?.attributes || []).find((a) => a.name === name);
+  const optionOf = (name, value) => attrDef(name)?.options?.find((o) => o.value === value);
+
+  const dirty = form && initial && JSON.stringify(form) !== JSON.stringify(initial);
+  const contentDirty = form && initial && contentOf(form) !== contentOf(initial);
+  const brandChanged = form && initial && form.brand.trim().toLowerCase() !== initial.brand.trim().toLowerCase();
+  const needsDoc = brandChanged && form.brand.trim() && !isGeneric(form.brand);
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  // ───────── photos
+  const addPhotos = async (files) => {
+    setPhotoError('');
+    const list = Array.from(files || []);
+    const room = MAX_PHOTOS - form.photos.length - photoBusy;
+    if (room <= 0) { setPhotoError(`You can add up to ${MAX_PHOTOS} photos`); return; }
+    const picked = list.slice(0, room);
+    if (list.length > room) setPhotoError(`Only ${room} more photo${room === 1 ? '' : 's'} fit (max ${MAX_PHOTOS})`);
+    for (const file of picked) {
+      const bad = checkFile(file, 'image');
+      if (bad) { setPhotoError(`${file.name}: ${bad}`); continue; }
+      setPhotoBusy((n) => n + 1);
+      try {
+        const url = await uploadFile(file, 'products');
+        set((f) => ({ photos: [...f.photos, url] }));
+        clearError('photos');
+      } catch (err) {
+        setPhotoError(`${file.name}: upload failed (${err.message || 'try again'})`);
+      } finally {
+        setPhotoBusy((n) => n - 1);
+      }
     }
-    
-    const variantAttributes = product.attributes.filter(attr => attr && attr.type === 'variant');
-    
-    if (variantAttributes.length === 0) {
-      return <div className="col-span-2 p-3 bg-gray-50 text-gray-500">No variant attributes found</div>;
+  };
+  const movePhotoFirst = (i) => set((f) => ({ photos: [f.photos[i], ...f.photos.filter((_, j) => j !== i)] }));
+  const removePhoto = (i) => set((f) => ({ photos: f.photos.filter((_, j) => j !== i) }));
+
+  // ───────── variants
+  const changeSelection = (name, values) => {
+    set((f) => {
+      const selections = { ...f.selections, [name]: values };
+      return { selections, combos: reconcileCombos(selections, variantAttrs.map((a) => a.name), f.combos, initial.combos) };
+    });
+    clearError(name, 'combos');
+  };
+  const changeCombo = (key, patch) => set((f) => ({ combos: f.combos.map((c) => (c.key === key ? { ...c, ...patch } : c)) }));
+  const removeCombo = (key) => set((f) => ({ combos: f.combos.filter((c) => c.key !== key) }));
+  const comboPhoto = async (key, file) => {
+    const bad = checkFile(file, 'image');
+    if (bad) { setErrors((e) => ({ ...e, [`combo_${key}_image`]: bad })); return; }
+    setComboBusy((b) => ({ ...b, [key]: true }));
+    try {
+      const url = await uploadFile(file, 'variations');
+      changeCombo(key, { images: [url] });
+      clearError(`combo_${key}_image`);
+    } catch (err) {
+      setErrors((e) => ({ ...e, [`combo_${key}_image`]: `Upload failed (${err.message || 'try again'})` }));
+    } finally {
+      setComboBusy((b) => ({ ...b, [key]: false }));
     }
-    
-    return variantAttributes.map((attribute) => (
-      <div key={attribute._id || `variant-${attribute.name}`} className="col-span-1">
-        <label htmlFor={attribute.name} className="block font-bold text-sm text-gray-700 mb-1">
-          {attribute.name} {attribute.isRequired && '*'}
-        </label>
-        <Select
-          id={attribute.name}
-          isMulti
-          options={formatVariantOptions(attribute)}
-          value={(() => {
-            try {
-              if (!Array.isArray(variantSelections[attribute.name])) return [];
-              return formatVariantOptions(attribute)
-                .filter(option => 
-                  variantSelections[attribute.name].includes(option.value)
-                );
-            } catch (error) {
-              console.error("Error rendering variant selection:", error);
-              return [];
-            }
-          })()}
-          onChange={(selected) => handleVariantChange(attribute.name, selected || [])}
-          styles={customStyles}
-          className="basic-multi-select"
-          classNamePrefix="select"
-          placeholder={`Select ${attribute.name}`}
-        />
-        {errors[attribute.name] && (
-          <p className="mt-1 text-sm text-red-600">{errors[attribute.name]}</p>
-        )}
-      </div>
-    ));
   };
 
-  return (
-    <div className="p-6 max-w-7xl mx-auto">
-      
-      {/* Category Path Display */}
-      {loading ? (
-        <CategoryHierarchySkeleton />
-      ) : (
-        <div className="mb-6">
-          <span className="font-bold text-md">Category</span>
-          <div className="flex items-center gap-2 text-sm text-gray-600">
-            <div className="flex items-center">
-              {product?.category_hierarchy?.map((cat, index) => (
-                <div key={cat._id} className="flex items-center">
-                  <span className="font-bold text-md underline">{cat.name}</span>
-                  {index < product.category_hierarchy.length - 1 && (
-                    <span className="mx-2">{'>'}</span>
-                  )}
-                </div>
-              ))}
-            </div>
+  const uploadBrandDoc = async (file) => {
+    const bad = checkFile(file, 'document');
+    if (bad) { setErrors((e) => ({ ...e, brandDoc: bad })); return; }
+    setDocBusy(true);
+    try {
+      const url = await uploadFile(file, 'documents');
+      setBrandDoc({ name: file.name, url });
+      clearError('brandDoc');
+    } catch (err) {
+      setErrors((e) => ({ ...e, brandDoc: `Upload failed (${err.message || 'try again'})` }));
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  // ───────── Write with AI
+  const writeWithAi = async () => {
+    setBanner(null);
+    setAiBusy(true);
+    try {
+      const s = await productApi.aiWrite({
+        title: form.title,
+        description: form.description,
+        html_description: form.htmlDescription,
+        brand: form.brand,
+        category_id: details.category_id?._id || base.category?._id,
+        attributes: Object.entries(form.attrs).map(([name, value]) => ({ name, value })),
+      });
+      const attrs = { ...form.attrs };
+      let filled = 0;
+      for (const a of s.attributes || []) {
+        // Details the seller already chose are kept.
+        if (!metaAttrs.some((m) => m.name === a.name) || str(attrs[a.name]).trim()) continue;
+        attrs[a.name] = a.value;
+        filled += 1;
+      }
+      setAiUndo(form);
+      set({
+        title: s.title || form.title,
+        description: s.description || form.description,
+        metaTitle: s.meta_title || form.metaTitle,
+        metaDescription: s.meta_description || form.metaDescription,
+        keywords: s.keywords?.length ? keywordsText(s.keywords) : form.keywords,
+        attrs,
+      });
+      clearError('title', ...Object.keys(attrs).map((n) => `attr_${n}`));
+      setBanner({ tone: 'ok', undo: true, text: `AI wrote the title, description and search text${filled ? ` and filled ${filled} detail${filled === 1 ? '' : 's'}` : ''}. Check them, then save.` });
+    } catch (err) {
+      setBanner({ tone: 'error', text: apiError(err, 'The AI couldn’t write that just now. Try again in a moment.') });
+    } finally {
+      setAiBusy(false);
+      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+  const undoAi = () => {
+    if (aiUndo) setForm(aiUndo);
+    setAiUndo(null);
+    setBanner(null);
+  };
+
+  // ───────── validate + save
+  const validate = () => {
+    const e = {};
+    const mrp = num(form.mrp);
+    if (!form.title.trim()) e.title = 'Enter a product title';
+    if (form.htmlDescription.length > HTML_DESCRIPTION_MAX) e.htmlDescription = 'Keep the HTML description under 60,000 characters';
+    if (form.metaTitle.trim().length > 70) e.metaTitle = 'Keep the search title to 70 characters or fewer';
+    if (form.metaDescription.trim().length > 160) e.metaDescription = 'Keep the search description to 160 characters or fewer';
+    if (!form.photos.length) e.photos = 'Add at least one photo';
+    metaAttrs.forEach((a) => { if (a.isRequired && !str(form.attrs[a.name]).trim()) e[`attr_${a.name}`] = `${a.name} is required`; });
+    if (!form.brand.trim()) e.brand = 'Choose or type a brand (pick “Generic” if it has none)';
+    if (needsDoc && !brandDoc) e.brandDoc = 'Upload the brand authorisation document for the new brand';
+    if (!(mrp > 0)) e.mrp = 'Enter the MRP';
+    if (form.weight !== '' && !(num(form.weight) > 0)) e.weight = 'Weight must be more than 0';
+    if (!form.hasVariations) {
+      const p = num(form.price);
+      const s = num(form.stock);
+      if (!(p > 0)) e.price = 'Enter the selling price';
+      else if (mrp > 0 && p > mrp) e.price = 'Selling price can’t be more than the MRP';
+      if (!Number.isInteger(s) || s < 0) e.stock = 'Stock must be a whole number, 0 or more';
+    } else {
+      variantAttrs.forEach((a) => { if (a.isRequired && !form.selections[a.name]?.length) e[a.name] = `Choose at least one ${a.name}`; });
+      if (!form.combos.length) e.combos = 'Choose variant options to create at least one variant';
+      form.combos.forEach((c) => {
+        const p = num(c.price);
+        const s = num(c.stock);
+        if (!(p > 0)) e[`combo_${c.key}_price`] = 'Enter a price';
+        else if (mrp > 0 && p > mrp) e[`combo_${c.key}_price`] = 'More than the MRP';
+        if (!Number.isInteger(s) || s < 0) e[`combo_${c.key}_stock`] = 'Whole number, 0 or more';
+      });
+    }
+    setErrors(e);
+    return e;
+  };
+
+  const save = async () => {
+    setBanner(null);
+    setAiUndo(null);
+    clearTimeout(watchRef.current);
+    const e = validate();
+    if (Object.keys(e).length) {
+      setBanner({ tone: 'error', text: `Fix the ${Object.keys(e).length === 1 ? 'highlighted field' : `${Object.keys(e).length} highlighted fields`} before saving.` });
+      // bring the first problem into view (after React paints the messages)
+      setTimeout(() => (document.querySelector('[data-field-error]') || topRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      return;
+    }
+    setSaving(true);
+    const before = details.status;
+    try {
+      const definedNames = new Set(metaAttrs.map((a) => a.name));
+      const attributes = [
+        ...metaAttrs.filter((a) => str(form.attrs[a.name]).trim()).map((a) => ({
+          attributeId: a._id, name: a.name, value: str(form.attrs[a.name]).trim(), optionId: optionOf(a.name, form.attrs[a.name])?._id || null,
+        })),
+        // keep attributes the category no longer defines, untouched
+        ...(details.meta?.attributes || []).filter((a) => a?.name && !definedNames.has(a.name)),
+      ];
+      const payload = {
+        categoryId: details.category_id?._id || base.category?._id,
+        attributes,
+        pricing: { mrp: Number(form.mrp), ...(form.hasVariations ? {} : { selling_price: Number(form.price) }), ...(details.price?.wdrp ? { wdrp: details.price.wdrp } : {}) },
+        stock: form.hasVariations ? null : Number(form.stock),
+        weight: form.weight === '' ? null : Number(form.weight),
+        brand: { name: form.brand.trim(), manufacturer: form.manufacturer.trim(), packer: form.packer.trim(), ...(brandDoc ? { documentUrl: brandDoc.url } : {}) },
+        hasVariations: form.hasVariations,
+      };
+      if (form.hasVariations) {
+        const names = variantAttrs.map((a) => a.name).filter((n) => form.selections[n]?.length);
+        payload.variations = {
+          attributes: names.map((n) => ({
+            attributeId: attrDef(n)?._id, name: n, values: form.selections[n].map((v) => ({ optionId: optionOf(n, v)?._id, value: v })),
+          })),
+          combinations: form.combos.map((c) => ({
+            variant: Object.fromEntries(Object.entries(c.attrs).map(([n, v]) => [n, { attributeId: attrDef(n)?._id, optionId: optionOf(n, v)?._id, value: v }])),
+            price: Number(c.price),
+            stock: Number(c.stock),
+            imageUrl: c.images,
+          })),
+        };
+      }
+
+      const res = await productApi.saveDetails(productId, payload);
+      let status = res.data?.status;
+
+      const basicsChanged = form.title.trim() !== initial.title.trim()
+        || form.description.trim() !== initial.description.trim()
+        || form.htmlDescription.trim() !== initial.htmlDescription.trim()
+        || form.metaTitle.trim() !== initial.metaTitle.trim()
+        || form.metaDescription.trim() !== initial.metaDescription.trim()
+        || JSON.stringify(keywordsList(form.keywords)) !== JSON.stringify(keywordsList(initial.keywords))
+        || JSON.stringify(form.photos) !== JSON.stringify(initial.photos);
+      if (basicsChanged) {
+        try {
+          const r2 = await productApi.saveBasics(productId, {
+            title: {
+              title: form.title.trim(),
+              description: form.description.trim(),
+              html_description: form.htmlDescription.trim(),
+              meta_title: form.metaTitle.trim(),
+              meta_description: form.metaDescription.trim(),
+              meta_details: keywordsList(form.keywords),
+            },
+            images: form.photos,
+          });
+          status = r2.data?.product?.status || status;
+        } catch (err) {
+          await load();
+          setBanner({ tone: 'error', text: `Price, stock and details were saved, but the title, description or photos were not: ${apiError(err)}` });
+          return;
+        }
+      }
+
+      const fresh = await load();
+      const now = fresh || { status, review: null };
+      setBanner(savedBanner(now, before));
+      if (now.status === 'in-review' && now.review?.state === 'checking') watchReview(before);
+      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      setBanner({ tone: 'error', text: apiError(err, 'Could not save. Try again.') });
+      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ───────── render
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-3xl p-6">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+          <p className="font-medium">{loadError}</p>
+          <div className="mt-4 flex gap-2">
+            <button type="button" className={btn.secondary} onClick={load}>Try again</button>
+            <Link href={LISTINGS} className={btn.secondary}>Back to listings</Link>
           </div>
+        </div>
+      </div>
+    );
+  }
+  if (!form) return <PageLoader label="Loading product…" />;
+
+  const status = details.status;
+  const off = discountPct(form.mrp, form.price);
+  const brandOptions = [
+    { value: 'Generic', label: 'Generic (no brand)' },
+    ...[initial.brand].filter((b) => b && !isGeneric(b)).map((b) => ({ value: b, label: b })),
+  ];
+  const brandValue = form.brand ? (brandOptions.find((o) => o.value.toLowerCase() === form.brand.toLowerCase()) || { value: form.brand, label: form.brand }) : null;
+  const review = details.review || null;
+  const statusNote = {
+    published: 'This product is live. Price and stock changes reach buyers within about a minute. Changes to the title, description, photos, brand, details or variants are checked again automatically; most are live within a minute.',
+    'in-review': review?.message || 'Checking your listing. It goes live in a minute if all is well.',
+    draft: 'Finish the details and save. Listings are checked automatically and most go live within a minute.',
+    varification_failed: review?.reasons?.length ? 'This listing can’t go live yet. Change these, then save:' : (review?.message || 'This listing can’t go live yet. Fix the details and save.'),
+    suspended: 'Oykloom suspended this product. You can update it, but it stays hidden until Oykloom reviews it.',
+    archived: 'This product is archived and hidden from buyers. Saving keeps it archived; use “Publish” on the listings page to sell it again.',
+  }[status];
+
+  return (
+    <div className="mx-auto max-w-7xl p-6" ref={topRef}>
+      <nav className="mb-3 text-sm text-gray-500" aria-label="Breadcrumb">
+        <Link href={LISTINGS} className="hover:text-primary hover:underline">Listings</Link>
+        <span className="mx-2">›</span>
+        <span className="text-gray-800">Edit product</span>
+      </nav>
+
+      <div className="mb-4">
+        <span className="text-md font-bold">Category</span>
+        <div className="flex flex-wrap items-center text-sm text-gray-600">
+          {(base.category_hierarchy || []).map((c, i, all) => (
+            <span key={c._id} className="flex items-center">
+              <span className="text-md font-bold underline">{c.name}</span>
+              {i < all.length - 1 && <span className="mx-2">{'>'}</span>}
+            </span>
+          ))}
+          <span className="ml-3 text-xs text-gray-500">(to sell it in another category, add it as a new product)</span>
+        </div>
+      </div>
+
+      {banner && (
+        <div role={banner.tone === 'error' ? 'alert' : 'status'} className={`mb-4 flex items-start justify-between gap-3 rounded-md border px-4 py-3 text-sm ${banner.tone === 'ok' ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>
+          <span>{banner.text}</span>
+          <span className="flex shrink-0 items-center gap-3">
+            {banner.undo && aiUndo && <button type="button" className="!p-0 font-medium underline" onClick={undoAi}>Undo</button>}
+            {banner.tone === 'ok' && !banner.undo && <Link href={LISTINGS} className="font-medium underline">Back to listings</Link>}
+            <button type="button" aria-label="Dismiss" className="!p-0 opacity-70 hover:opacity-100" onClick={() => setBanner(null)}>✕</button>
+          </span>
         </div>
       )}
 
-      <div className="flex gap-2">
-        {/* Main Form Container */}
-        <div className="flex-1 w-3/4">
-          <div className="bg-white p-6 rounded-lg border border-gray-300">
-            {/* Welcome Section */}
-            {loading ? (
-              <ProductDetailsSkeleton />
-            ) : (
-              <div className="mb-8">
-                <h4 className="text-md font-bold text-gray-600">Product Details</h4>
-                <h3 className="text-2xl font-semibold text-gray-800 mb-4">
-                  {product?.title}
-                </h3>
+      <div className="flex flex-col gap-4 lg:flex-row">
+        {/* Main form */}
+        <div className="min-w-0 flex-1">
+          <div className="rounded-lg border border-gray-300 bg-white p-6">
+            <div className="mb-6">
+              <h4 className="text-md font-bold text-gray-600">Edit product</h4>
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="text-2xl font-semibold text-gray-800">{initial.title || 'Untitled product'}</h3>
+                <StatusBadge status={status} />
               </div>
-            )}
-
-            <div className="bg-gray-200 p-4 mb-4">
-              <p className="text-sm text-gray-600">
-                <b>Note:</b> Please provide complete details about your product specifications, pricing, and inventory information.
+              <p className="mt-1 text-xs text-gray-500">
+                Product ID {details.product_id}{details.snapzo_sku ? ` · Oykloom SKU ${details.snapzo_sku}` : ''}{details.unified_sku ? ` · ${details.unified_sku}` : ''}
               </p>
             </div>
 
-            <div className="flex gap-6">
-              {/* Product Form - Full width */}
-              <div className="w-full">
-                <form>
-                  {loading ? (
-                    <AttributesSkeleton />
-                  ) : (
-                    <div className="grid grid-cols-2 gap-6">
-                      {/* Product Attributes Section */}
-                      <div className="col-span-2 bg-gray-100 p-4">
-                        <h4 className="font-medium text-gray-800">Product Attributes</h4>
-                        <p className="text-sm text-gray-600">
-                          Provide information about the product&apos;s attributes.
-                        </p>
-                      </div>
-                      
-                      {/* Meta Attributes - Added safety checks */}
-                      {product && product.attributes ? 
-                        product.attributes
-                          .filter(attr => attr && attr.type === 'meta')
-                          .map((attribute) => (
-                            <div key={attribute._id || attribute.name} className="col-span-1">
-                              <label htmlFor={attribute.name} className="block font-bold text-sm text-gray-700 mb-1">
-                                {attribute.name} {attribute.isRequired && '*'}
-                              </label>
-                              {attribute.options && Array.isArray(attribute.options) && attribute.options.length > 0 ? (
-                                <>
-                                  <Select
-                                    id={attribute.name}
-                                    options={attribute.options.map(option => ({
-                                      value: option.value,
-                                      label: option.name
-                                    }))}
-                                    value={attributeValues[attribute.name] ? {
-                                      value: attributeValues[attribute.name],
-                                      label: attribute.options.find(opt => opt && opt.value === attributeValues[attribute.name])?.name
-                                    } : null}
-                                    onChange={(selectedOption) => handleAttributeChange(attribute.name, selectedOption?.value || '')}
-                                    className="basic-select"
-                                    classNamePrefix="select"
-                                    isSearchable={true}
-                                    placeholder={`Search ${attribute.name}...`}
-                                    isClearable={!attribute.isRequired}
-                                    styles={{
-                                      control: (base) => ({
-                                        ...base,
-                                        borderColor: errors[attribute.name] ? '#EF4444' : '#111827',
-                                        '&:hover': {
-                                          borderColor: errors[attribute.name] ? '#EF4444' : '#111827'
-                                        }
-                                      }),
-                                      placeholder: (base) => ({
-                                        ...base,
-                                        color: '#6B7280',
-                                      }),
-                                      menu: (base) => ({
-                                        ...base,
-                                        zIndex: 50
-                                      })
-                                    }}
-                                  />
-                                  {errors[attribute.name] && (
-                                    <p className="mt-1 text-sm text-red-600">{errors[attribute.name]}</p>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  <input
-                                    type="text"
-                                    id={attribute.name}
-                                    value={attributeValues[attribute.name] || ''}
-                                    onChange={(e) => handleAttributeChange(attribute.name, e.target.value)}
-                                    className={`mt-1 block w-full border ${errors[attribute.name] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
-                                    placeholder={`Enter ${attribute.name}`}
-                                    required={attribute.isRequired}
-                                  />
-                                  {errors[attribute.name] && (
-                                    <p className="mt-1 text-sm text-red-600">{errors[attribute.name]}</p>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          ))
-                        : <div className="col-span-2 p-4 bg-gray-50 text-gray-500">Loading product attributes...</div>
-                      }
-                      
-                      {/* Brand and Manufacturer Section */}
-                      <div className="col-span-2 bg-gray-100 p-4 mt-6">
-                        <h4 className="font-medium text-gray-800">Manufacturer & Brand Information</h4>
-                        <p className="text-sm text-gray-600">
-                          Provide details about the brand and manufacture of your product.
-                        </p>
-                      </div>
+            {statusNote && (
+              <div className={`mb-6 p-4 text-sm ${STATUS[status]?.tone || 'bg-gray-200 text-gray-700'}`}>
+                <b>Note:</b> {statusNote}
+                {status === 'in-review' && review?.state === 'checking' && <Spinner size={12} className="ml-2 inline-block align-middle" />}
+                {status === 'varification_failed' && review?.reasons?.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {review.reasons.map((r) => <li key={r}>{r}</li>)}
+                  </ul>
+                )}
+                {status === 'suspended' && <> <Link href="/store-manage/support" className="font-medium underline">Raise a support ticket</Link></>}
+              </div>
+            )}
 
-                      {/* Brand */}
-                      <div className="col-span-2">
-                        <label htmlFor="brand" className="block font-bold text-sm text-gray-700 mb-1">
-                          Brand*
-                        </label>
-                        <Select
-                          id="brand"
-                          options={predefinedBrands}
-                          value={predefinedBrands.find(option => option.value === brand)}
-                          onChange={(selectedOption) => {
-                            setBrand(selectedOption.value);
-                            if (selectedOption.value === 'generic') {
-                              setBrandDocument(null);
-                              setBrandDocumentError('');
-                            }
-                          }}
-                          className="basic-select"
-                          classNamePrefix="select"
-                          isSearchable={true}
-                          placeholder="Search and select brand..."
-                          styles={{
-                            control: (base) => ({
-                              ...base,
-                              borderColor: errors.brand ? '#EF4444' : '#111827',
-                              '&:hover': {
-                                borderColor: errors.brand ? '#EF4444' : '#111827'
-                              }
-                            })
-                          }}
-                        />
-                        {errors.brand && (
-                          <p className="mt-1 text-sm text-red-600">{errors.brand}</p>
-                        )}
+            <form onSubmit={(e) => { e.preventDefault(); save(); }} noValidate>
+              <div className="grid grid-cols-2 gap-6">
+                <Section title="Basic details" hint="What buyers see first."
+                  right={aiAvailable ? <AiWriteButton onClick={writeWithAi} busy={aiBusy} disabled={saving} /> : null}>
+                  <div className="col-span-2">
+                    <label htmlFor="title" className="mb-1 block text-sm font-bold text-gray-700">Product title*</label>
+                    <input id="title" className={inputCls(errors.title)} value={form.title} maxLength={200}
+                      onChange={(e) => { set({ title: e.target.value }); clearError('title'); }} placeholder="e.g. Alphonso Mangoes (Ratnagiri) – 1 kg" />
+                    <Err>{errors.title}</Err>
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="description" className="mb-1 block text-sm font-bold text-gray-700">Description</label>
+                    <textarea id="description" rows={5} className={inputCls(false)} value={form.description}
+                      onChange={(e) => set({ description: e.target.value })} placeholder="Size, taste, ingredients, how it’s packed…" />
+                  </div>
+                  <div className="col-span-2">
+                    <HtmlDescriptionField
+                      value={form.htmlDescription}
+                      onChange={(v) => set({ htmlDescription: v })}
+                      className={inputCls(Boolean(errors.htmlDescription))}
+                    />
+                    <Err>{errors.htmlDescription}</Err>
+                  </div>
+                </Section>
 
-                        {/* Brand Document Upload */}
-                        {brand && brand !== 'generic' && (
-                          <div className="mt-4">
-                            <label className="block font-bold text-sm text-gray-700 mb-1">
-                              Brand Authorization Document*
-                            </label>
-                            <div className="mt-1 flex items-center">
-                              <input
-                                type="file"
-                                onChange={handleBrandDocumentUpload}
-                                accept=".pdf,.jpg,.jpeg,.png"
-                                className="block w-full text-sm text-gray-500
-                                  file:mr-4 file:py-2 file:px-4
-                                  file:rounded-md file:border-0
-                                  file:text-sm file:font-semibold
-                                  file:bg-blue-50 file:text-blue-700
-                                  hover:file:bg-blue-100"
-                              />
-                            </div>
-                            {brandDocument && (
-                              <p className="mt-2 text-sm text-green-600">
-                                ✓ Document uploaded: {brandDocument.name}
-                              </p>
-                            )}
-                            {brandDocumentError && (
-                              <p className="mt-2 text-sm text-red-600">
-                                {brandDocumentError}
-                              </p>
-                            )}
-                            <p className="mt-2 text-sm text-gray-500">
-                              Please upload brand purchase or sale letter authority document (PDF, JPEG, or PNG, max 5MB)
-                            </p>
-                          </div>
-                        )}
-                      </div>
+                <Section title="Search and SEO" hint="How this product shows in search results. Left blank, the title and description are used.">
+                  <div className="col-span-2">
+                    <label htmlFor="meta-title" className="mb-1 block text-sm font-bold text-gray-700">Search title</label>
+                    <input id="meta-title" className={inputCls(errors.metaTitle)} value={form.metaTitle} maxLength={70}
+                      onChange={(e) => { set({ metaTitle: e.target.value }); clearError('metaTitle'); }} placeholder={form.title || 'Shown as the page title in search results'} />
+                    {errors.metaTitle ? <Err>{errors.metaTitle}</Err> : <p className="mt-1 text-xs text-gray-500">{form.metaTitle.trim().length}/60 characters recommended.</p>}
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="meta-description" className="mb-1 block text-sm font-bold text-gray-700">Search description</label>
+                    <textarea id="meta-description" rows={2} className={inputCls(errors.metaDescription)} value={form.metaDescription} maxLength={160}
+                      onChange={(e) => { set({ metaDescription: e.target.value }); clearError('metaDescription'); }} placeholder="One sentence about the product, shown under the title in search results" />
+                    {errors.metaDescription ? <Err>{errors.metaDescription}</Err> : <p className="mt-1 text-xs text-gray-500">{form.metaDescription.trim().length}/155 characters recommended.</p>}
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="keywords" className="mb-1 block text-sm font-bold text-gray-700">Search keywords</label>
+                    <input id="keywords" className={inputCls(false)} value={form.keywords}
+                      onChange={(e) => set({ keywords: e.target.value })} placeholder="e.g. cotton t-shirt, block print, summer wear" />
+                    <p className="mt-1 text-xs text-gray-500">Separate with commas. Buyers who search for these words find this product.</p>
+                  </div>
+                </Section>
 
-                      {/* Manufacturer */}
-                      <div className="col-span-2">
-                        <label htmlFor="manufacturer" className="block font-bold text-sm text-gray-700 mb-1">
-                          Manufacturer
-                        </label>
-                        <input
-                          type="text"
-                          id="manufacturer"
-                          value={manufacturer}
-                          onChange={(e) => setManufacturer(e.target.value)}
-                          className="mt-1 block w-full border border-gray-900 focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2"
-                          placeholder="Enter manufacturer name"
-                        />
-                      </div>
-
-                      {/* Variations Toggle Section */}
-                      <div className="col-span-2 bg-gray-100 p-4 mt-6">
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <h4 className="font-medium text-gray-800">Product Variations</h4>
-                            <p className="text-sm text-gray-600">
-                              Does this product have different variations (e.g., different colors, sizes)?
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <label className="inline-flex items-center">
-                              <input
-                                type="checkbox"
-                                checked={hasVariations}
-                                onChange={(e) => {
-                                  setHasVariations(e.target.checked);
-                                  if (!e.target.checked) {
-                                    // Clear variations when disabled
-                                    setVariantSelections({});
-                                    setVariantCombinations([]);
-                                  }
-                                }}
-                                className="form-checkbox h-5 w-5 text-blue-600"
-                              />
-                              <span className="ml-2 text-sm text-gray-700">Yes, this product has variations</span>
-                            </label>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Use our safe render function for variant attributes */}
-                      {hasVariations && (
-                        <>
-                          {/* Base MRP Price - Always show */}
-                          <div className="col-span-2">
-                            <label htmlFor="mrpPrice" className="block font-bold text-sm text-gray-700 mb-1">
-                              Base MRP Price (₹)* - Maximum price for all variations
-                            </label>
-                            <div className="relative shadow-sm w-1/2">
-                              <input
-                                type="number"
-                                id="mrpPrice"
-                                value={mrpPrice}
-                                onChange={(e) => setMrpPrice(e.target.value)}
-                                className={`mt-1 block w-full pl-1 border ${errors.mrpPrice ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
-                                placeholder="0.00"
-                                min="0"
-                                step="0.01"
-                              />
-                            </div>
-                            {errors.mrpPrice && <p className="mt-1 text-sm text-red-600">{errors.mrpPrice}</p>}
-                          </div>
-
-                          {/* Variant Attributes - Using our safe render function */}
-                          {renderVariantAttributes()}
-                        </>
-                      )}
-
-                      {/* Combinations Table */}
-                      {(variantCombinations.length > 0 || isGeneratingCombinations) && (
-                        <div className="col-span-2 mt-6">
-                          <h4 className="font-medium text-gray-800 mb-4">Product Variations</h4>
-                          {isGeneratingCombinations ? (
-                            <div className="py-8">
-                              <LoadingSpinner />
-                            </div>
+                {metaAttrs.length > 0 && (
+                  <Section title="Product attributes" hint="Provide information about the product’s attributes.">
+                    {metaAttrs.map((a) => {
+                      const err = errors[`attr_${a.name}`];
+                      const value = form.attrs[a.name] ?? '';
+                      return (
+                        <div key={a._id} className="col-span-2 sm:col-span-1">
+                          <label htmlFor={`attr-${a._id}`} className="mb-1 block text-sm font-bold text-gray-700">{a.name}{a.isRequired ? '*' : ''}</label>
+                          {a.options?.length ? (
+                            <Select
+                              inputId={`attr-${a._id}`}
+                              options={a.options.map((o) => ({ value: o.value, label: o.name || o.value }))}
+                              value={value ? { value, label: a.options.find((o) => o.value === value)?.name || value } : null}
+                              onChange={(o) => { set((f) => ({ attrs: { ...f.attrs, [a.name]: o?.value || '' } })); clearError(`attr_${a.name}`); }}
+                              isClearable={!a.isRequired}
+                              placeholder={`Choose ${a.name}…`}
+                              styles={selectStyles(err)}
+                            />
                           ) : (
-                            <div className="overflow-x-auto">
-                              <table className="min-w-full divide-y divide-gray-200">
-                                <thead className="bg-gray-50">
-                                  <tr>
-                                    {Object.keys(variantCombinations[0])
-                                      .filter(key => key !== 'price' && key !== 'quantity' && key !== 'image')
-                                      .map(attr => (
-                                        <th key={attr} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                          {attr}
-                                        </th>
-                                      ))}
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                      Price
-                                    </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                      Quantity
-                                    </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                      Image
-                                    </th>
-                                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                      Actions
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="bg-white divide-y divide-gray-200">
-                                  {variantCombinations.map((combination, index) => (
-                                    <tr key={index}>
-                                      {Object.entries(combination)
-                                        .filter(([key]) => key !== 'price' && key !== 'quantity' && key !== 'image')
-                                        .map(([attr, value]) => (
-                                          <td key={attr} className="px-6 py-4 whitespace-nowrap">
-                                            <div className="flex items-center gap-2">
-                                              {attr.toLowerCase() === 'color' && (
-                                                <div 
-                                                  className="w-4 h-4 rounded border border-gray-200" 
-                                                  style={{ backgroundColor: value }}
-                                                />
-                                              )}
-                                              <span className="text-sm text-gray-500">
-                                                {product.attributes
-                                                  .find(a => a.name.toLowerCase() === attr.toLowerCase())
-                                                  ?.options.find(o => o.value === value)?.name || value}
-                                              </span>
-                                            </div>
-                                          </td>
-                                        ))}
-                                      <td className="px-6 py-4 whitespace-nowrap">
-                                        <div>
-                                          <input
-                                            type="number"
-                                            value={combination.price}
-                                            onChange={(e) => handleCombinationChange(index, 'price', e.target.value)}
-                                            className={`block w-full border ${errors[`combination_${index}_price`] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
-                                            placeholder="Enter price"
-                                          />
-                                          {errors[`combination_${index}_price`] && (
-                                            <p className="mt-1 text-sm text-red-600">{errors[`combination_${index}_price`]}</p>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="px-6 py-4 whitespace-nowrap">
-                                        <div>
-                                          <input
-                                            type="number"
-                                            value={combination.quantity}
-                                            onChange={(e) => handleCombinationChange(index, 'quantity', e.target.value)}
-                                            className={`block w-full border ${errors[`combination_${index}_quantity`] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
-                                            placeholder="Enter quantity"
-                                          />
-                                          {errors[`combination_${index}_quantity`] && (
-                                            <p className="mt-1 text-sm text-red-600">{errors[`combination_${index}_quantity`]}</p>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="px-6 py-4 whitespace-nowrap">
-                                        <input
-                                          type="file"
-                                          accept="image/*"
-                                          onChange={(e) => {
-                                            const file = e.target.files[0];
-                                            if (file) {
-                                              const imageUrl = URL.createObjectURL(file);
-                                              handleCombinationChange(index, 'image', imageUrl);
-                                            }
-                                          }}
-                                          className="hidden"
-                                          id={`image-upload-${index}`}
-                                        />
-                                        <label
-                                          htmlFor={`image-upload-${index}`}
-                                          className="cursor-pointer"
-                                        >
-                                          {combination.image ? (
-                                            <S3Image
-                                              src={combination.image}
-                                              alt="Variation"
-                                              className="w-12 h-12 object-cover rounded"
-                                            />
-                                          ) : (
-                                            <div className="w-12 h-12 bg-gray-100 rounded flex items-center justify-center text-xs text-gray-400">
-                                              Upload
-                                            </div>
-                                          )}
-                                        </label>
-                                      </td>
-                                      <td className="px-6 py-4 whitespace-nowrap">
-                                        <button
-                                          onClick={() => handleDeleteCombination(index)}
-                                          className="text-red-600 hover:text-red-900"
-                                        >
-                                          Delete
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                            <input id={`attr-${a._id}`} className={inputCls(err)} value={value} placeholder={`Enter ${a.name}`}
+                              onChange={(e) => { set((f) => ({ attrs: { ...f.attrs, [a.name]: e.target.value } })); clearError(`attr_${a.name}`); }} />
                           )}
+                          <Err>{err}</Err>
                         </div>
-                      )}
+                      );
+                    })}
+                  </Section>
+                )}
 
-                      {/* Product Weight - Always show at the end */}
-                      <div className="col-span-1">
-                        <label htmlFor="productWeight" className="block font-bold text-sm text-gray-700 mb-1">
-                          Product Weight (grams)
-                        </label>
-                        <input
-                          type="number"
-                          id="productWeight"
-                          value={productWeight}
-                          onChange={(e) => setProductWeight(e.target.value)}
-                          className={`mt-1 block w-full border ${errors.productWeight ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
-                          placeholder="0"
-                          min="0"
-                          step="0.01"
-                        />
-                        {errors.productWeight && <p className="mt-1 text-sm text-red-600">{errors.productWeight}</p>}
+                <Section title="Manufacturer & brand information" hint="Pick “Generic” for unbranded goods, or type the brand name.">
+                  <div className="col-span-2">
+                    <label htmlFor="brand" className="mb-1 block text-sm font-bold text-gray-700">Brand*</label>
+                    <CreatableSelect
+                      inputId="brand"
+                      options={brandOptions}
+                      value={brandValue}
+                      onChange={(o) => { set({ brand: o?.value || '' }); clearError('brand', 'brandDoc'); }}
+                      formatCreateLabel={(v) => `Use “${v}”`}
+                      isClearable
+                      placeholder="Search or type a brand…"
+                      styles={selectStyles(errors.brand)}
+                    />
+                    <Err>{errors.brand}</Err>
+                    {(needsDoc || brandDoc) && (
+                      <div className="mt-3">
+                        <label htmlFor="brand-doc" className="mb-1 block text-sm font-bold text-gray-700">Brand authorisation document{needsDoc ? '*' : ''}</label>
+                        <input id="brand-doc" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={docBusy}
+                          onChange={(e) => e.target.files?.[0] && uploadBrandDoc(e.target.files[0])}
+                          className="block w-full text-sm text-gray-500 file:mr-4 file:rounded-md file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-blue-700 hover:file:bg-blue-100" />
+                        {docBusy && <p className="mt-1 flex items-center gap-2 text-sm text-gray-600"><Spinner size={14} /> Uploading…</p>}
+                        {brandDoc && <p className="mt-1 text-sm text-green-700">✓ {brandDoc.name} uploaded</p>}
+                        <Err>{errors.brandDoc}</Err>
+                        <p className="mt-1 text-xs text-gray-500">A purchase invoice or letter from the brand showing you may sell it (PDF, JPG or PNG, up to 5 MB).</p>
                       </div>
-                    </div>
-                  )}
+                    )}
+                    {!needsDoc && !brandDoc && details.meta?.brand_details?.documentUrl && !brandChanged && (
+                      <p className="mt-1 text-xs text-gray-500">✓ Brand document on file</p>
+                    )}
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <label htmlFor="manufacturer" className="mb-1 block text-sm font-bold text-gray-700">Manufacturer</label>
+                    <input id="manufacturer" className={inputCls(false)} value={form.manufacturer} onChange={(e) => set({ manufacturer: e.target.value })} placeholder="Who makes it" />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <label htmlFor="packer" className="mb-1 block text-sm font-bold text-gray-700">Packer</label>
+                    <input id="packer" className={inputCls(false)} value={form.packer} onChange={(e) => set({ packer: e.target.value })} placeholder="Who packs it (if different)" />
+                  </div>
+                </Section>
 
-                  <div className="mt-6 flex justify-between">
-                    <Link 
-                      href={`/store-manage/inventory/${sellerid}/add`}
-                      className="inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-900 text-gray-700 border-gray-900 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                    >
-                      Back
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={handleSaveAndNext}
-                      className="inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-900 text-blue-700 border-blue-700 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-                    >
-                      Save and Next
+                <Section
+                  title="Price & stock"
+                  hint={form.hasVariations ? 'Each variant has its own price and stock. The MRP is the most any variant can cost.' : 'What buyers pay and how many you have.'}
+                  right={variantAttrs.length > 0 ? (
+                    <label className="inline-flex shrink-0 items-center text-sm text-gray-700">
+                      <input type="checkbox" className="h-4 w-4" checked={form.hasVariations}
+                        onChange={(e) => { set({ hasVariations: e.target.checked }); clearError('combos', 'price', 'stock'); }} />
+                      <span className="ml-2">This product has variants (size, colour…)</span>
+                    </label>
+                  ) : null}
+                >
+                  <div className="col-span-2 sm:col-span-1">
+                    <label htmlFor="mrp" className="mb-1 block text-sm font-bold text-gray-700">MRP (₹)*</label>
+                    <input id="mrp" type="number" min="0" step="0.01" inputMode="decimal" className={inputCls(errors.mrp)} value={form.mrp}
+                      onChange={(e) => { set({ mrp: e.target.value }); clearError('mrp', 'price'); }} placeholder="0.00" />
+                    <Err>{errors.mrp}</Err>
+                  </div>
+                  {!form.hasVariations ? (
+                    <>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label htmlFor="price" className="mb-1 block text-sm font-bold text-gray-700">Selling price (₹)*</label>
+                        <input id="price" type="number" min="0" step="0.01" inputMode="decimal" className={inputCls(errors.price)} value={form.price}
+                          onChange={(e) => { set({ price: e.target.value }); clearError('price'); }} placeholder="0.00" />
+                        {errors.price ? <Err>{errors.price}</Err> : <p className="mt-1 text-xs text-gray-500">{off > 0 ? `${off}% off MRP` : 'Same as MRP (no discount)'}</p>}
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label htmlFor="stock" className="mb-1 block text-sm font-bold text-gray-700">Stock (units)*</label>
+                        <input id="stock" type="number" min="0" step="1" inputMode="numeric" className={inputCls(errors.stock)} value={form.stock}
+                          onChange={(e) => { set({ stock: e.target.value }); clearError('stock'); }} placeholder="0" />
+                        <Err>{errors.stock}</Err>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {variantAttrs.map((a) => (
+                        <div key={a._id} className="col-span-2 sm:col-span-1">
+                          <label htmlFor={`var-${a._id}`} className="mb-1 block text-sm font-bold text-gray-700">{a.name}{a.isRequired ? '*' : ''}</label>
+                          <Select
+                            inputId={`var-${a._id}`}
+                            isMulti
+                            options={(a.options || []).map((o) => ({ value: o.value, label: o.name || o.value }))}
+                            value={(form.selections[a.name] || []).map((v) => ({ value: v, label: a.options?.find((o) => o.value === v)?.name || v }))}
+                            onChange={(list) => changeSelection(a.name, (list || []).map((o) => o.value))}
+                            placeholder={`Choose ${a.name}…`}
+                            styles={selectStyles(errors[a.name])}
+                          />
+                          <Err>{errors[a.name]}</Err>
+                        </div>
+                      ))}
+                      <div className="col-span-2">
+                        <Err>{errors.combos}</Err>
+                        {form.combos.length > 0 && (
+                          <div className="overflow-x-auto border border-gray-200">
+                            <table className="min-w-full divide-y divide-gray-200 text-sm">
+                              <thead className="bg-gray-50 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                                <tr>
+                                  <th className="px-4 py-3">Variant</th>
+                                  <th className="w-36 px-4 py-3">Price (₹)</th>
+                                  <th className="w-32 px-4 py-3">Stock</th>
+                                  <th className="w-24 px-4 py-3">Photo</th>
+                                  <th className="w-20 px-4 py-3"><span className="sr-only">Remove</span></th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-200 bg-white">
+                                {form.combos.map((c, index) => (
+                                  <tr key={c.key}>
+                                    <td className="px-4 py-3">
+                                      <div className="flex items-center gap-2">
+                                        {Object.entries(c.attrs).filter(([k]) => k.toLowerCase().startsWith('colo')).map(([k, v]) => (
+                                          <span key={k} className="h-4 w-4 shrink-0 rounded border border-gray-300" style={{ backgroundColor: String(v).toLowerCase() }} />
+                                        ))}
+                                        <span className="text-gray-800">{comboLabel(c.attrs)}</span>
+                                      </div>
+                                      {initial.combos.every((o) => o.key !== c.key) && <span className="mt-0.5 inline-block rounded bg-indigo-50 px-1.5 text-[11px] text-indigo-700">New</span>}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Price for ${comboLabel(c.attrs)}`}
+                                        className={`block w-full border ${errors[`combo_${c.key}_price`] ? 'border-red-500' : 'border-gray-300'} p-2 text-sm`}
+                                        value={c.price} onChange={(e) => { changeCombo(c.key, { price: e.target.value }); clearError(`combo_${c.key}_price`); }} />
+                                      <Err>{errors[`combo_${c.key}_price`]}</Err>
+                                      <YouReceiveLine estimate={payout.data?.estimates?.[index] || null} />
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <input type="number" min="0" step="1" inputMode="numeric" aria-label={`Stock for ${comboLabel(c.attrs)}`}
+                                        className={`block w-full border ${errors[`combo_${c.key}_stock`] ? 'border-red-500' : 'border-gray-300'} p-2 text-sm`}
+                                        value={c.stock} onChange={(e) => { changeCombo(c.key, { stock: e.target.value }); clearError(`combo_${c.key}_stock`); }} />
+                                      <Err>{errors[`combo_${c.key}_stock`]}</Err>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <label className="block cursor-pointer" title="Change the variant photo">
+                                        <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={comboBusy[c.key]}
+                                          onChange={(e) => e.target.files?.[0] && comboPhoto(c.key, e.target.files[0])} />
+                                        {comboBusy[c.key] ? (
+                                          <span className="flex h-12 w-12 items-center justify-center rounded bg-gray-100"><Spinner size={16} /></span>
+                                        ) : c.images?.[0] ? (
+                                          <S3Image src={c.images[0]} alt="" width={48} height={48} className="h-12 w-12 overflow-hidden rounded" />
+                                        ) : (
+                                          <span className="flex h-12 w-12 items-center justify-center rounded bg-gray-100 text-xs text-gray-400">Upload</span>
+                                        )}
+                                      </label>
+                                      <Err>{errors[`combo_${c.key}_image`]}</Err>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <button type="button" className="text-sm text-red-600 hover:text-red-900 !px-0" onClick={() => removeCombo(c.key)}>Remove</button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </Section>
+
+                <Section title="Shipping" hint="Sets the Oykloom delivery fee taken from each sale.">
+                  <div className="col-span-2 sm:col-span-1">
+                    <label htmlFor="weight" className="mb-1 block text-sm font-bold text-gray-700">Packed weight (grams)</label>
+                    <input id="weight" type="number" min="0" step="1" inputMode="decimal" className={inputCls(errors.weight)} value={form.weight}
+                      onChange={(e) => { set({ weight: e.target.value }); clearError('weight'); }} placeholder="e.g. 500" />
+                    {errors.weight ? <Err>{errors.weight}</Err> : <p className="mt-1 text-xs text-gray-500">₹49 up to 500 g, +₹25 per extra 500 g.</p>}
+                  </div>
+                  {!form.hasVariations && (
+                    <PayoutBreakdown
+                      className="col-span-2"
+                      estimate={payout.data?.estimates?.[0] || null}
+                      meta={payout.data}
+                      loading={payout.loading}
+                      error={payout.error}
+                    />
+                  )}
+                </Section>
+              </div>
+
+              <div className="mt-8 flex flex-col gap-3 border-t border-gray-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-gray-600" aria-live="polite">
+                  {!dirty ? 'No unsaved changes.'
+                    : status === 'published' && contentDirty ? <span className="text-amber-700">These changes are checked again before they go live. Most are live within a minute.</span>
+                      : status === 'published' ? 'Price and stock changes reach buyers within about a minute.'
+                        : (status === 'draft' || status === 'varification_failed') ? 'Saving checks the listing and publishes it when everything is in order.'
+                          : 'You have unsaved changes.'}
+                </p>
+                <div className="flex gap-2">
+                  <Link href={LISTINGS} className="inline-flex items-center border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                    {dirty ? 'Cancel' : 'Back to listings'}
+                  </Link>
+                  <button type="submit" disabled={saving || photoBusy > 0 || docBusy || Object.values(comboBusy).some(Boolean)}
+                    className="inline-flex items-center gap-2 border border-blue-700 bg-blue-700 !px-4 !py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60">
+                    {saving && <Spinner size={14} className="text-white" />}
+                    {saving ? 'Saving…' : (status === 'draft' || status === 'varification_failed') ? 'Save & publish' : 'Save changes'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        {/* Photos */}
+        <aside className="w-full shrink-0 lg:w-80">
+          <div className="rounded-lg border border-gray-300 bg-white p-5 lg:sticky lg:top-4">
+            <h4 className="text-lg font-medium text-gray-800">Product photos</h4>
+            <p className="mb-3 text-xs text-gray-500">The first photo is the cover. Up to {MAX_PHOTOS}; JPG, PNG or WebP, 5 MB each.</p>
+            <div className="grid grid-cols-2 gap-2">
+              {form.photos.map((src, i) => (
+                <div key={src} className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+                  <S3Image src={src} alt={`Photo ${i + 1}`} width={140} height={140} className="h-full w-full" />
+                  {i === 0 && <span className="absolute left-1 top-1 rounded bg-primary px-1.5 text-[11px] font-semibold text-white">Cover</span>}
+                  <div className="absolute inset-x-0 bottom-0 flex justify-end gap-1 bg-black/55 p-1">
+                    {i > 0 && (
+                      <button type="button" onClick={() => movePhotoFirst(i)} title="Make this the cover photo" aria-label={`Make photo ${i + 1} the cover`}
+                        className="mr-auto rounded !p-1 text-white hover:bg-white/20">
+                        <Icon icon="mdi:star-outline" width="16" />
+                      </button>
+                    )}
+                    <button type="button" onClick={() => removePhoto(i)} title="Remove this photo" aria-label={`Remove photo ${i + 1}`}
+                      className="rounded !p-1 text-white hover:bg-white/20">
+                      <Icon icon="mdi:trash-can-outline" width="16" />
                     </button>
                   </div>
-                </form>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Images Card */}
-        <div className="flex flex-col gap-6 w-1/4">
-          <div className="bg-white p-6 rounded-lg border border-gray-300">
-            <h4 className="text-lg font-medium text-gray-800 mb-4">Product Images</h4>
-            <div className="flex flex-col gap-4">
-              {/* Main product image */}
-              {!imageUrls.thumbnail ? (
-                <ImageSkeleton />
-              ) : (
-                <div className="relative w-full aspect-square">
-                  <Image
-                    src={imageUrls.thumbnail}
-                    alt="Product thumbnail"
-                    fill
-                    sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                    className="object-cover rounded-lg"
-                    unoptimized
-                    onLoad={() => setImageLoading(prev => ({ ...prev, thumbnail: false }))}
-                    onError={() => {
-                      console.error('Error loading thumbnail image');
-                      setImageLoading(prev => ({ ...prev, thumbnail: false }));
-                    }}
-                  />
                 </div>
-              )}
-              
-              {/* Gallery images */}
-              {!imageUrls.gallery.length ? (
-                <GallerySkeleton />
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {imageUrls.gallery.map((imageUrl, index) => (
-                    <div key={index} className="relative aspect-square">
-                      <Image
-                        src={imageUrl}
-                        alt={`Gallery image ${index + 1}`}
-                        fill
-                        sizes="(max-width: 768px) 50vw, (max-width: 1200px) 25vw, 16vw"
-                        className="object-cover rounded-lg"
-                        unoptimized
-                        onLoad={() => {
-                          if (index === imageUrls.gallery.length - 1) {
-                            setImageLoading(prev => ({ ...prev, gallery: false }));
-                          }
-                        }}
-                        onError={() => {
-                          console.error(`Error loading gallery image ${index + 1}`);
-                          if (index === imageUrls.gallery.length - 1) {
-                            setImageLoading(prev => ({ ...prev, gallery: false }));
-                          }
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
+              ))}
+              {Array.from({ length: photoBusy }).map((_, i) => (
+                <div key={`busy-${i}`} className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50"><Spinner /></div>
+              ))}
+              {form.photos.length + photoBusy < MAX_PHOTOS && (
+                <label className={`flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed text-center text-xs ${errors.photos ? 'border-red-400 text-red-600' : 'border-gray-300 text-gray-500 hover:border-primary hover:text-primary'}`}>
+                  <span className="text-2xl leading-none">+</span>
+                  Add photos
+                  <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only"
+                    onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} />
+                </label>
               )}
             </div>
+            <Err>{errors.photos}</Err>
+            {photoError && <p className="mt-2 text-sm text-red-600">{photoError}</p>}
+            {status === 'published' && <p className="mt-3 text-xs text-gray-500">Photo changes are checked automatically before they go live.</p>}
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );
-};
-
-export default ProductDetailsPage;
+}

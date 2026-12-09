@@ -1,15 +1,18 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { HiHome } from 'react-icons/hi';
 import { BsListTask, BsBox, BsPlusCircle } from 'react-icons/bs';
-import { MdInventory2, MdPayments, MdWarehouse, MdInsights } from 'react-icons/md';
+import { MdInventory2, MdPayments, MdWarehouse, MdInsights, MdMyLocation } from 'react-icons/md';
+import { addProductHref } from '../../utils/sellerLinks';
 import { IoStatsChart } from 'react-icons/io5';
 import { RiAdvertisementLine } from 'react-icons/ri';
 import { FaHandshake } from 'react-icons/fa';
 
 const Sidebar = () => {
   const pathname = usePathname();
+  const { data: session } = useSession();
   const [hoveredMenu, setHoveredMenu] = useState(null);
 
   const navigationLinks = [
@@ -30,7 +33,7 @@ const Sidebar = () => {
         },
         {
           name: 'Add Product',
-          href: '/store-manage/inventory/add',
+          href: addProductHref(session),
           icon: BsPlusCircle
         }
       ]
@@ -44,6 +47,12 @@ const Sidebar = () => {
       name: 'Orders',
       href: '/store-manage/orders',
       icon: BsBox
+    },
+    {
+      // Same-day delivery circle around the store (profile → Delivery Area tab)
+      name: 'Delivery Area',
+      href: '/store-manage/profile?tab=delivery',
+      icon: MdMyLocation
     },
     {
       name: 'Insights',
@@ -77,7 +86,7 @@ const Sidebar = () => {
         },
         {
           name: 'Warehouse',
-          href: '/store-manage/warehouse',
+          href: '/store-manage/profile?tab=warehouse',
           icon: MdWarehouse
         }
       ]
@@ -85,6 +94,7 @@ const Sidebar = () => {
   ];
 
   const isActiveRoute = (href, subMenu = []) => {
+    if (href.includes('?')) return false; // query links (profile tabs) never mark the item active
     if (pathname === href) return true;
     if (subMenu.some(item => pathname === item.href)) return true;
     return pathname.startsWith(href + '/');
@@ -107,10 +117,10 @@ const Sidebar = () => {
                 href={item.href}
                 className={`flex flex-col items-center justify-center px-2 py-2 text-[11px] font-medium transition-colors text-center
                   ${isActive 
-                    ? 'text-blue-600' 
-                    : 'text-gray-700 hover:text-blue-600'}`}
+                    ? 'text-primary' 
+                    : 'text-gray-700 hover:text-primary'}`}
               >
-                <item.icon className={`w-4 h-4 mb-1 ${isActive ? 'text-blue-600' : 'text-gray-500'}`} />
+                <item.icon className={`w-4 h-4 mb-1 ${isActive ? 'text-primary' : 'text-gray-500'}`} />
                 {item.name}
               </Link>
 

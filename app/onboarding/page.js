@@ -1,16 +1,19 @@
 "use client";
 
+import { PageLoader } from '../components/ui/Loader';
 import Link from "next/link";
 import { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
+import { safeBackPath } from "../utils/sessionExpiry";
 import { registerSeller } from "../services/api";
 import OnboardingSteps from "../components/OnboardingSteps";
 import { getSession } from "next-auth/react";
+import Logo from '../components/brand/Logo';
 
 export default function OnboardingPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<PageLoader />}>
       <OnboardingContent />
     </Suspense>
   );
@@ -32,9 +35,12 @@ function OnboardingContent() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    // Came from a connect page (e.g. Oyklane): go back there once onboarding is done.
+    const next = safeBackPath(searchParams.get("next"));
+    if (next) sessionStorage.setItem("afterOnboarding", next);
     const fetchUser = async () => {
       const session = await getSession();
-      if (!session.user.isNewUser) router.push('/store-manage');
+      if (!session.user.isNewUser) router.push(next || '/store-manage');
       setPhone(session?.user?.phone)
     };
     fetchUser();
@@ -120,7 +126,8 @@ function OnboardingContent() {
         <div className="max-w-2xl mx-auto">
           {/* Header */}
           <div className="mb-6">
-            <h1 className="text-2xl font-bold text-[#6800cd]">SellOnGeniezy</h1>
+            <h1 className="sr-only">Sell on Oykloom</h1>
+            <Logo className="h-9 w-auto" label="Seller" />
           </div>
 
           {/* Progress Steps */}
@@ -146,7 +153,7 @@ function OnboardingContent() {
                   id="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className={`w-full p-2 border ${errors.name ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent`}
+                  className={`w-full p-2 border ${errors.name ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent`}
                   placeholder="Enter your full name"
                 />
                 {errors.name && <p className="mt-1 text-sm text-red-600">{errors.name}</p>}
@@ -161,7 +168,7 @@ function OnboardingContent() {
                   id="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`w-full p-2 border ${errors.email ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent`}
+                  className={`w-full p-2 border ${errors.email ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent`}
                   placeholder="Enter your email address"
                 />
                 {errors.email && <p className="mt-1 text-sm text-red-600">{errors.email}</p>}
@@ -190,7 +197,7 @@ function OnboardingContent() {
                   id="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className={`w-full p-2 border ${errors.password ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent`}
+                  className={`w-full p-2 border ${errors.password ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent`}
                   placeholder="Create a password (min. 8 characters)"
                 />
                 {errors.password && <p className="mt-1 text-sm text-red-600">{errors.password}</p>}
@@ -199,7 +206,7 @@ function OnboardingContent() {
               <div className="mt-6">
                 <button
                   type="submit"
-                  className={`w-full p-2 bg-[#6800cd] hover:bg-[#5400a3] text-white rounded-md font-medium transition-colors ${isLoading ? 'opacity-70 cursor-not-allowed' : ''}`}
+                  className={`w-full p-2 bg-primary hover:bg-primary-dark text-white rounded-md font-medium transition-colors ${isLoading ? 'opacity-70 cursor-not-allowed' : ''}`}
                   disabled={isLoading}
                 >
                   {isLoading ? 'Creating Account...' : 'Create Account'}
@@ -211,27 +218,27 @@ function OnboardingContent() {
       </div>
 
       {/* Right Section - Info */}
-      <div className="hidden md:block md:w-2/5 bg-[#f5eeff]">
+      <div className="hidden md:block md:w-2/5 bg-primary-light">
         <div className="h-full flex flex-col justify-center items-center p-6">
           <div className="max-w-md">
-            <h2 className="text-lg font-semibold text-gray-800 mb-4">Why sell on Geniezy Market?</h2>
+            <h2 className="text-lg font-semibold text-gray-800 mb-4">Why sell on Oykloom?</h2>
 
             <div className="space-y-4">
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.121 15.536c-1.171 1.952-3.07 1.952-4.242 0-1.172-1.953-1.172-5.119 0-7.072 1.171-1.952 3.07-1.952 4.242 0M8 10.5h4m-4 3h4m9-1.5a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                 </div>
                 <div>
                   <h3 className="text-sm font-medium text-gray-800 mb-1">No commission selling</h3>
-                  <p className="text-xs text-gray-600">Sell your products without paying any commission on Geniezy Market</p>
+                  <p className="text-xs text-gray-600">Sell your products without paying any commission on Oykloom</p>
                 </div>
               </div>
 
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2z" />
                   </svg>
                 </div>
@@ -243,7 +250,7 @@ function OnboardingContent() {
 
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                   </svg>
                 </div>
@@ -255,7 +262,7 @@ function OnboardingContent() {
 
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
                   </svg>
                 </div>
@@ -269,7 +276,7 @@ function OnboardingContent() {
             <div className="mt-6">
               <Image
                 src="/sellingbenefits.png"
-                alt="Benefits of selling on Geniezy"
+                alt="Benefits of selling on Oykloom"
                 width={350}
                 height={200}
                 className="object-contain"

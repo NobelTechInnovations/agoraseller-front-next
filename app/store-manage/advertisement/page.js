@@ -1,409 +1,282 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Icon } from '@iconify/react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Suspense } from 'react';
-import { useSession } from 'next-auth/react';
-import axiosInstance from '../../utils/axios';
+import { Icon } from '@iconify/react';
+import S3Image from '../../components/S3Image';
+import { Spinner, TableSkeleton } from '../../components/ui/Loader';
+import { apiError } from '../../utils/apiError';
+import { btn, inr, fmtDate } from '../inventory/_components/productUi';
+import adsApi from './_components/adsApi';
+import CampaignForm from './_components/CampaignForm';
+import { BudgetBar, CampaignBadge, PLACEMENT_LABEL, RangeTabs, StatGrid, count, notShowingLabel, productsLine } from './_components/adsUi';
 
-// Real, backend-wired keyword bidding (Phase 4, M5) — separate from the
-// "Sale Events" section below it, which remains sample/mock UI (a distinct,
-// not-yet-built promotional-events feature). This section lets a seller bid
-// on a search keyword for one of their own products; the backend enforces
-// product ownership and caps how much a bid can move ranking (relevance
-// always keeps at least 70% of the weight), and shows a plain-language
-// suggested bid range instead of just a blank input.
-function KeywordBiddingSection() {
-  const { data: session } = useSession();
-  const [products, setProducts] = useState([]);
-  const [bids, setBids] = useState([]);
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'running', label: 'Running', match: (s) => ['active', 'budget_reached', 'scheduled'].includes(s) },
+  { key: 'paused', label: 'Paused', match: (s) => s === 'paused' },
+  { key: 'ended', label: 'Ended', match: (s) => s === 'ended' },
+];
+
+export default function AdvertisingPage() {
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ productId: '', keyword: '', bidAmount: '' });
-  const [suggestion, setSuggestion] = useState(null);
-  const [suggestLoading, setSuggestLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [filter, setFilter] = useState('all');
+  const [form, setForm] = useState(null); // { campaignId? }
+  const [busy, setBusy] = useState(''); // campaign id being changed
+  const [confirmEnd, setConfirmEnd] = useState(null);
 
-  const authHeaders = () => ({ headers: { Authorization: `Bearer ${session?.accessToken}` } });
-
-  const fetchData = async () => {
-    if (!session?.accessToken) return;
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
-      setLoading(true);
-      const [productsRes, bidsRes] = await Promise.all([
-        axiosInstance.get('/v1/seller/product', authHeaders()),
-        axiosInstance.get('/v1/seller/bids', authHeaders()),
-      ]);
-      if (productsRes.data.success) setProducts(productsRes.data.data.products || []);
-      if (bidsRes.data.success) setBids(bidsRes.data.data || []);
+      setData(await adsApi.overview(days));
     } catch (err) {
-      console.error('Error fetching bidding data:', err);
+      setError(apiError(err, 'Could not load your ads'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [days]);
 
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.accessToken]);
+  useEffect(() => { load(); }, [load]);
 
-  const fetchSuggestion = async (keyword) => {
-    if (!keyword || keyword.trim().length < 2) { setSuggestion(null); return; }
+  const changeStatus = async (c, status) => {
+    setBusy(c._id);
+    setNotice(null);
     try {
-      setSuggestLoading(true);
-      const res = await axiosInstance.get(`/v1/seller/bids/suggest?keyword=${encodeURIComponent(keyword.trim())}`, authHeaders());
-      if (res.data.success) setSuggestion(res.data.data);
+      const res = await adsApi.setStatus(c._id, status);
+      setNotice({ type: 'success', text: res.message });
+      await load();
     } catch (err) {
-      setSuggestion(null);
+      setNotice({ type: 'error', text: apiError(err, 'Could not change the campaign') });
     } finally {
-      setSuggestLoading(false);
+      setBusy('');
+      setConfirmEnd(null);
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!form.productId || !form.keyword || !form.bidAmount) return;
-    try {
-      setSaving(true);
-      setMessage(null);
-      const res = await axiosInstance.post('/v1/seller/bids', {
-        productId: form.productId,
-        keyword: form.keyword,
-        bidAmount: Number(form.bidAmount),
-      }, authHeaders());
-      if (res.data.success) {
-        setMessage({ type: 'success', text: 'Bid saved.' });
-        setForm({ productId: '', keyword: '', bidAmount: '' });
-        setSuggestion(null);
-        fetchData();
-      }
-    } catch (err) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to save bid.' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleToggle = async (bidId) => {
-    try {
-      await axiosInstance.patch(`/v1/seller/bids/${bidId}/toggle`, {}, authHeaders());
-      fetchData();
-    } catch (err) {
-      console.error('Error toggling bid:', err);
-    }
-  };
-
-  const productTitle = (productId) => {
-    const p = products.find((pr) => pr.product_id === productId);
-    return p?.descriptions?.[0]?.title || productId;
-  };
+  const first = loading && !data;
+  const campaigns = data?.campaigns || [];
+  const f = FILTERS.find((x) => x.key === filter);
+  const shown = f?.match ? campaigns.filter((c) => f.match(c.effective_status)) : campaigns;
+  const running = campaigns.filter((c) => ['active', 'budget_reached'].includes(c.effective_status)).length;
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-4 mb-6">
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold text-gray-800">Keyword Bidding</h2>
-        <p className="text-sm text-gray-600">
-          Bid on a search keyword to boost one of your products&apos; ranking in search results.
-          Bids never override relevance completely — they nudge ranking within a capped range.
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4 items-end">
-        <div>
-          <label className="text-xs text-gray-600 block mb-1">Product</label>
-          <select
-            value={form.productId}
-            onChange={(e) => setForm((f) => ({ ...f, productId: e.target.value }))}
-            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
-            required
-          >
-            <option value="">Select a product</option>
-            {products.map((p) => (
-              <option key={p.product_id} value={p.product_id}>
-                {p.descriptions?.[0]?.title || p.product_id}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="text-xs text-gray-600 block mb-1">Keyword</label>
-          <input
-            type="text"
-            value={form.keyword}
-            onChange={(e) => setForm((f) => ({ ...f, keyword: e.target.value }))}
-            onBlur={(e) => fetchSuggestion(e.target.value)}
-            placeholder="e.g. turmeric powder"
-            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
-            required
-          />
-        </div>
-        <div>
-          <label className="text-xs text-gray-600 block mb-1">Bid Amount</label>
-          <input
-            type="number"
-            min="0"
-            value={form.bidAmount}
-            onChange={(e) => setForm((f) => ({ ...f, bidAmount: e.target.value }))}
-            placeholder="₹"
-            className="w-full border border-gray-300 rounded-md px-2 py-2 text-sm"
-            required
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="bg-blue-600 hover:bg-blue-700 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
-        >
-          {saving ? 'Saving...' : 'Save Bid'}
-        </button>
-      </form>
-
-      {suggestLoading && <p className="text-xs text-gray-400 mb-3">Checking suggested range...</p>}
-      {suggestion && (
-        <div className="mb-4 px-3 py-2 bg-blue-50 border border-blue-100 rounded text-sm text-blue-900">
-          Suggested bid: <strong>₹{suggestion.suggested_min}–₹{suggestion.suggested_max}</strong>
-          <p className="text-xs text-blue-700 mt-1">{suggestion.explanation}</p>
-        </div>
-      )}
-      {message && (
-        <div className={`mb-4 px-3 py-2 rounded text-sm ${message.type === 'success' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>
-          {message.text}
-        </div>
-      )}
-
-      <h3 className="text-sm font-medium text-gray-700 mb-2">Your Bids</h3>
-      {loading ? (
-        <p className="text-sm text-gray-400">Loading...</p>
-      ) : bids.length === 0 ? (
-        <p className="text-sm text-gray-400">No bids yet — create one above to boost a product for a keyword.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 border-b border-gray-200">
-                <th className="py-2">Product</th>
-                <th className="py-2">Keyword</th>
-                <th className="py-2">Bid Amount</th>
-                <th className="py-2">Status</th>
-                <th className="py-2"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {bids.map((bid) => (
-                <tr key={bid._id} className="border-b border-gray-100">
-                  <td className="py-2">{productTitle(bid.product_id)}</td>
-                  <td className="py-2">{bid.keyword}</td>
-                  <td className="py-2">₹{bid.bid_amount}</td>
-                  <td className="py-2">
-                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${bid.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
-                      {bid.status}
-                    </span>
-                  </td>
-                  <td className="py-2">
-                    <button
-                      onClick={() => handleToggle(bid._id)}
-                      className="text-blue-600 hover:underline text-xs font-medium"
-                    >
-                      {bid.status === 'active' ? 'Pause' : 'Activate'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function AdvertisementPage() {
-  const [activeTab, setActiveTab] = useState('ongoing');
-  const [selectedEvent, setSelectedEvent] = useState(null);
-
-  // Sample data for sale events
-  const saleEvents = [
-    {
-      id: 1,
-      title: "Summer Sale Fest 2024",
-      startDate: "2024-05-01",
-      endDate: "2024-05-15",
-      discountRange: "20-50%",
-      category: "All Categories",
-      status: "ongoing",
-      description: "Join the biggest summer sale event of the year with amazing discounts across all categories.",
-      participationDeadline: "2024-04-30",
-      minDiscount: 20,
-      maxDiscount: 50,
-      termsAndConditions: [
-        "Minimum discount of 20% required on all participating products",
-        "Products must maintain stock throughout the sale period",
-        "Cancellation rate should be below 3%",
-        "Rating should be above 3.5 stars"
-      ]
-    },
-    {
-      id: 2,
-      title: "Festive Flash Sale",
-      startDate: "2024-06-01",
-      endDate: "2024-06-05",
-      discountRange: "30-60%",
-      category: "Fashion & Electronics",
-      status: "upcoming",
-      description: "Special flash sale event for fashion and electronics with deep discounts.",
-      participationDeadline: "2024-05-25",
-      minDiscount: 30,
-      maxDiscount: 60,
-      termsAndConditions: [
-        "Minimum discount of 30% required on all participating products",
-        "Limited to Fashion and Electronics categories only",
-        "Products must have minimum 4-star rating",
-        "Seller performance score must be above 85%"
-      ]
-    }
-  ];
-
-  return (
-    <Suspense fallback={<div>Loading...</div>}>
     <div className="p-4 max-w-7xl mx-auto">
-      {/* Header Section */}
-      <div className="flex justify-between items-center mb-6 bg-white rounded-lg border border-gray-200 p-4">
+      {/* Header */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4">
         <div className="flex items-center gap-2">
-          <Icon icon="solar:shop-2-linear" className="text-primary" width="32" height="32" />
+          <Icon icon="solar:chart-2-linear" className="text-primary" width="32" height="32" />
           <div>
-            <h1 className="text-xl font-semibold text-gray-800">Sale Events</h1>
-            <p className="text-sm text-gray-600">Participate in special sale events to boost your sales</p>
+            <h1 className="text-xl font-semibold text-gray-800">Advertising</h1>
+            <p className="text-sm text-gray-600">Sponsor your products at the top of Oykloom search results and category pages. You pay only when a buyer clicks.</p>
           </div>
         </div>
+        <button type="button" className={btn.primary} onClick={() => setForm({})}>
+          <Icon icon="solar:add-circle-linear" width="18" height="18" /> Create campaign
+        </button>
       </div>
 
-      <KeywordBiddingSection />
-
-      {/* Tabs */}
-      <div className="bg-white rounded-lg border border-gray-200 mb-6">
-        <div className="border-b border-gray-200">
-          <div className="flex text-sm">
-            <button 
-              className={`py-3 px-6 border-b-2 ${activeTab === 'ongoing' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('ongoing')}
-            >
-              Ongoing Events
-            </button>
-            <button 
-              className={`py-3 px-6 border-b-2 ${activeTab === 'upcoming' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('upcoming')}
-            >
-              Upcoming Events
-            </button>
-            <button 
-              className={`py-3 px-6 border-b-2 ${activeTab === 'past' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('past')}
-            >
-              Past Events
-            </button>
-          </div>
+      {error && (
+        <div className="mb-4 flex items-center justify-between rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button type="button" onClick={load} className="font-medium underline">Try again</button>
         </div>
+      )}
+      {notice && (
+        <div role="status" className={`mb-4 flex items-center justify-between rounded-md border p-3 text-sm ${notice.type === 'success' ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>
+          <span>{notice.text}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="!p-0 opacity-70 hover:opacity-100">×</button>
+        </div>
+      )}
 
-        {/* Events List */}
-        <div className="p-4">
-          {saleEvents
-            .filter(event => event.status === activeTab)
-            .map(event => (
-              <div key={event.id} className="mb-4 last:mb-0">
-                <div className="border border-gray-200 rounded-lg p-4 hover:border-blue-200 transition-colors">
-                  <div className="flex justify-between items-start mb-3">
-                    <div>
-                      <h3 className="text-lg font-semibold text-gray-800">{event.title}</h3>
-                      <p className="text-sm text-gray-600 mt-1">{event.description}</p>
-                    </div>
-                    <button 
-                      className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-medium hover:bg-primary/80 transition-colors"
-                      onClick={() => setSelectedEvent(event)}
-                    >
-                      Participate Now
-                    </button>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                    <div>
-                      <p className="text-gray-600">Sale Period</p>
-                      <p className="font-medium">{event.startDate} - {event.endDate}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-600">Discount Range</p>
-                      <p className="font-medium">{event.discountRange}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-600">Category</p>
-                      <p className="font-medium">{event.category}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-600">Registration Deadline</p>
-                      <p className="font-medium">{event.participationDeadline}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-
-          {saleEvents.filter(event => event.status === activeTab).length === 0 && (
-            <div className="text-center py-8">
-              <Icon icon="solar:calendar-mark-linear" className="mx-auto mb-3 text-gray-400" width="48" height="48" />
-              <h3 className="text-gray-700 font-medium mb-1">No {activeTab} events</h3>
-              <p className="text-sm text-gray-500">Check back later for new sale events</p>
-            </div>
+      {/* Performance */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm text-gray-600">
+          {first ? 'Loading…' : (
+            <>
+              Today: <strong className="text-gray-900">{inr(data?.today?.spend || 0)}</strong> spent of {inr(data?.today?.budget || 0)} daily budget
+              {' · '}{running} campaign{running === 1 ? '' : 's'} running
+              {data?.unbilled > 0 && <span className="text-gray-500"> · {inr(data.unbilled)} to be taken from your next payout</span>}
+            </>
           )}
         </div>
+        <RangeTabs days={days} onChange={setDays} />
+      </div>
+      <div className="mb-6">
+        <StatGrid t={data?.totals} loading={first} />
       </div>
 
-      {/* Event Participation Modal */}
-      {selectedEvent && (
-        <div className="fixed inset-0  bg-opacity-60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg border border-gray-200 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6">
-              <div className="flex justify-between items-start mb-4">
-                <h2 className="text-xl font-semibold text-gray-800">{selectedEvent.title}</h2>
-                <button 
-                  onClick={() => setSelectedEvent(null)}
-                  className="text-gray-400 hover:text-gray-600"
+      {/* Campaigns */}
+      <div className="mb-6 rounded-lg border border-gray-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4">
+          <div className="flex text-sm" role="tablist" aria-label="Campaigns">
+            {FILTERS.map((x) => {
+              const n = x.match ? campaigns.filter((c) => x.match(c.effective_status)).length : campaigns.length;
+              return (
+                <button
+                  key={x.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === x.key}
+                  onClick={() => setFilter(x.key)}
+                  className={`border-b-2 !px-4 !py-3 ${filter === x.key ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
                 >
-                  <Icon icon="solar:close-circle-linear" width="24" height="24" />
+                  {x.label} <span className="text-xs text-gray-400">({n})</span>
                 </button>
-              </div>
+              );
+            })}
+          </div>
+        </div>
 
-              <div className="mb-6">
-                <h3 className="text-sm font-medium text-gray-700 mb-2">Terms & Conditions</h3>
-                <ul className="list-disc list-inside text-sm text-gray-600 space-y-1">
-                  {selectedEvent.termsAndConditions.map((term, index) => (
-                    <li key={index}>{term}</li>
-                  ))}
-                </ul>
-              </div>
+        {first ? (
+          <div className="p-4"><TableSkeleton rows={3} cols={7} /></div>
+        ) : campaigns.length === 0 ? (
+          <div className="px-4 py-12 text-center">
+            <Icon icon="solar:chart-2-linear" className="mx-auto mb-3 text-blue-600" width="48" height="48" />
+            <h3 className="mb-1 font-medium text-gray-800">No campaigns yet</h3>
+            <p className="mx-auto mb-4 max-w-lg text-sm text-gray-500">
+              Pick the products you want buyers to see first, set what one click is worth to you and a daily budget. Your products show marked
+              “Sponsored” on matching searches and category pages, only to buyers you can deliver to.
+            </p>
+            <button type="button" className={btn.primary} onClick={() => setForm({})}>Create your first campaign</button>
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="px-4 py-8 text-center text-sm text-gray-500">No {f.label.toLowerCase()} campaigns.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-xs uppercase tracking-wide text-gray-500">
+                  <th className="px-4 py-3 font-medium">Campaign</th>
+                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium">Cost per click</th>
+                  <th className="px-4 py-3 font-medium">Today</th>
+                  <th className="px-4 py-3 text-right font-medium">Clicks</th>
+                  <th className="px-4 py-3 text-right font-medium">Spend</th>
+                  <th className="px-4 py-3 text-right font-medium">Orders · sales</th>
+                  <th className="px-4 py-3 text-right font-medium"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((c) => (
+                  <tr key={c._id} className="border-b border-gray-100 align-top last:border-b-0 hover:bg-gray-50">
+                    <td className="px-4 py-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex -space-x-2">
+                          {(c.preview || []).slice(0, 3).map((src, i) => (
+                            <div key={`${c._id}-${i}`} className="h-9 w-9 overflow-hidden rounded border-2 border-white bg-gray-100">
+                              <S3Image src={src} alt="" width={36} height={36} className="h-full w-full" />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="min-w-0">
+                          <Link href={`/store-manage/advertisement/${c._id}`} className="font-medium text-gray-900 hover:text-primary hover:underline">{c.name}</Link>
+                          <div className="text-xs text-gray-500">
+                            {productsLine(c.effective_status, c.products_live, c.products_total)} · {c.placements.map((p) => PLACEMENT_LABEL[p]).join(', ')}
+                          </div>
+                          {c.products_live < c.products_total && c.effective_status !== 'ended' && (
+                            <Link href={`/store-manage/advertisement/${c._id}`} className="text-xs text-amber-700 hover:underline">
+                              {notShowingLabel(c.effective_status, c.products_total - c.products_live)}
+                            </Link>
+                          )}
+                          {c.end_date && c.effective_status !== 'ended' && <div className="text-xs text-gray-400">Ends {fmtDate(c.end_date)}</div>}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3"><CampaignBadge status={c.effective_status} /></td>
+                    <td className="px-4 py-3 text-gray-800">{inr(c.cpc_bid)}</td>
+                    <td className="px-4 py-3">
+                      {c.effective_status === 'ended' ? <span className="text-xs text-gray-400">—</span> : <BudgetBar spent={c.spend_today} budget={c.daily_budget} />}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {count(c.stats.clicks)}
+                      <div className="text-xs text-gray-400">{c.stats.ctr}% CTR</div>
+                    </td>
+                    <td className="px-4 py-3 text-right">{inr(c.stats.spend)}</td>
+                    <td className="px-4 py-3 text-right">
+                      {count(c.stats.orders)} · {inr(c.stats.sales)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1.5">
+                        <Link href={`/store-manage/advertisement/${c._id}`} className={btn.secondary}>View</Link>
+                        {c.status !== 'ended' && (
+                          <>
+                            <button type="button" className={btn.secondary} onClick={() => setForm({ campaignId: c._id })}>Edit</button>
+                            {c.status === 'paused' ? (
+                              <button type="button" className={btn.secondary} disabled={busy === c._id} onClick={() => changeStatus(c, 'active')}>
+                                {busy === c._id ? <Spinner size={14} /> : null} Resume
+                              </button>
+                            ) : (
+                              <button type="button" className={btn.secondary} disabled={busy === c._id} onClick={() => changeStatus(c, 'paused')}>
+                                {busy === c._id ? <Spinner size={14} /> : null} Pause
+                              </button>
+                            )}
+                            <button type="button" className={btn.danger} disabled={busy === c._id} onClick={() => setConfirmEnd(c)}>End</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
-              <div className="flex gap-3">
-                <button 
-                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition-colors"
-                  onClick={() => {
-                    // Handle participation acceptance
-                    setSelectedEvent(null);
-                  }}
-                >
-                  Accept & Participate
-                </button>
-                <button 
-                  className="flex-1 px-4 py-2 border border-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
-                  onClick={() => setSelectedEvent(null)}
-                >
-                  Decline
-                </button>
-              </div>
+      {/* How it works */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {[
+          ['solar:box-linear', 'Pick products and a bid', 'Choose live products, what one click is worth to you (₹2–₹100) and a daily budget.'],
+          ['solar:eye-linear', 'Buyers see them first', 'Your products show marked “Sponsored” at the top of matching searches and category pages, to buyers you can deliver to. Highest bid first.'],
+          ['solar:wallet-money-linear', 'Pay per click', 'Never more than your bid or daily budget. Charges are taken from your next payout as Ads cost.'],
+        ].map(([icon, title, text]) => (
+          <div key={title} className="rounded-lg border border-gray-200 bg-white p-4">
+            <Icon icon={icon} className="mb-2 text-primary" width="24" height="24" />
+            <h3 className="mb-1 text-sm font-semibold text-gray-800">{title}</h3>
+            <p className="text-xs text-gray-600">{text}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-gray-500">
+        Questions? <Link href="/store-manage/support/faqs#faq-ads-how" className="text-primary hover:underline">How sponsored listings work</Link>
+        {' · '}<Link href="/store-manage/support/ticket?type=payment&concern=Ads%20charges" className="text-primary hover:underline">Ask about ads charges</Link>
+      </p>
+
+      {form && (
+        <CampaignForm
+          campaignId={form.campaignId}
+          limits={data?.limits}
+          onClose={() => setForm(null)}
+          onSaved={(message) => {
+            setForm(null);
+            setNotice({ type: 'success', text: message });
+            load();
+          }}
+        />
+      )}
+
+      {confirmEnd && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setConfirmEnd(null)}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="end-title" className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h2 id="end-title" className="!text-lg font-semibold text-gray-900">End “{confirmEnd.name}”?</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              Its products stop showing as Sponsored within about a minute. An ended campaign can&apos;t be restarted; its numbers stay here.
+              To stop for now, pause it instead.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className={btn.secondary} onClick={() => setConfirmEnd(null)} autoFocus>Keep it</button>
+              <button type="button" className={btn.danger} disabled={busy === confirmEnd._id} onClick={() => changeStatus(confirmEnd, 'ended')}>
+                {busy === confirmEnd._id ? <Spinner size={14} /> : null} End campaign
+              </button>
             </div>
           </div>
         </div>
       )}
     </div>
-    </Suspense>
   );
 }

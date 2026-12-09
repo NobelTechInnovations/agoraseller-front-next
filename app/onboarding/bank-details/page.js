@@ -6,6 +6,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { addBankDetails } from "../../services/api";
 import OnboardingSteps from "../../components/OnboardingSteps";
+import Logo from '../../components/brand/Logo';
 
 export default function BankDetailsPage() {
   const router = useRouter();
@@ -111,7 +112,8 @@ export default function BankDetailsPage() {
         <div className="max-w-2xl mx-auto">
           {/* Header */}
           <div className="mb-6">
-            <h1 className="text-2xl font-bold text-[#6800cd]">SellOnGeniezy</h1>
+            <h1 className="sr-only">Sell on Oykloom</h1>
+            <Logo className="h-9 w-auto" label="Seller" />
           </div>
 
           {/* Progress Steps */}
@@ -138,7 +140,7 @@ export default function BankDetailsPage() {
                   id="accountName"
                   value={accountName}
                   onChange={(e) => setAccountName(e.target.value)}
-                  className={`w-full p-2 border ${errors.accountName ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd]`}
+                  className={`w-full p-2 border ${errors.accountName ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary`}
                 />
                 {errors.accountName && <p className="mt-1 text-xs text-red-500">{errors.accountName}</p>}
               </div>
@@ -153,7 +155,7 @@ export default function BankDetailsPage() {
                   id="accountNumber"
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
-                  className={`w-full p-2 border ${errors.accountNumber ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd]`}
+                  className={`w-full p-2 border ${errors.accountNumber ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary`}
                 />
                 {errors.accountNumber && <p className="mt-1 text-xs text-red-500">{errors.accountNumber}</p>}
               </div>
@@ -168,7 +170,7 @@ export default function BankDetailsPage() {
                   id="confirmAccountNumber"
                   value={confirmAccountNumber}
                   onChange={(e) => setConfirmAccountNumber(e.target.value)}
-                  className={`w-full p-2 border ${errors.confirmAccountNumber ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd]`}
+                  className={`w-full p-2 border ${errors.confirmAccountNumber ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary`}
                 />
                 {errors.confirmAccountNumber && <p className="mt-1 text-xs text-red-500">{errors.confirmAccountNumber}</p>}
               </div>
@@ -183,7 +185,7 @@ export default function BankDetailsPage() {
                   id="ifscCode"
                   value={ifscCode}
                   onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                  className={`w-full p-2 border ${errors.ifscCode ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd]`}
+                  className={`w-full p-2 border ${errors.ifscCode ? 'border-red-300' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary`}
                 />
                 {errors.ifscCode && <p className="mt-1 text-xs text-red-500">{errors.ifscCode}</p>}
                 {ifscCode && !errors.ifscCode && (
@@ -204,7 +206,7 @@ export default function BankDetailsPage() {
                   step={1}
                   value={radiusKm}
                   onChange={(e) => setRadiusKm(Number(e.target.value))}
-                  className="w-full accent-[#6800cd]"
+                  className="w-full accent-primary"
                 />
                 <p className="mt-1 text-xs text-gray-500">
                   We&apos;ll show your products to buyers within <span className="font-semibold text-gray-700">{radiusKm} km</span> of your store (20-50 km range).
@@ -217,7 +219,7 @@ export default function BankDetailsPage() {
                 Back
               </Link>
               <button 
-                className="px-4 py-2 bg-[#6800cd] hover:bg-[#5400a3] text-white rounded-md text-sm"
+                className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-md text-sm"
                 onClick={handleContinue}
                 disabled={isLoading}
               >
@@ -229,7 +231,7 @@ export default function BankDetailsPage() {
       </div>
 
       {/* Right Section - Info */}
-      <div className="hidden md:block md:w-2/5 bg-[#f5eeff]">
+      <div className="hidden md:block md:w-2/5 bg-primary-light">
         <div className="h-full flex flex-col justify-center items-center p-6">
           <div className="max-w-md">
             <h2 className="text-lg font-semibold text-gray-800 mb-4">Bank Account Information</h2>
@@ -241,7 +243,7 @@ export default function BankDetailsPage() {
             <div className="space-y-6">
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                   </svg>
                 </div>
@@ -253,7 +255,7 @@ export default function BankDetailsPage() {
               
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2z" />
                   </svg>
                 </div>
@@ -265,7 +267,7 @@ export default function BankDetailsPage() {
               
               <div className="flex items-start">
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center mr-3 flex-shrink-0">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-[#6800cd]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                   </svg>
                 </div>

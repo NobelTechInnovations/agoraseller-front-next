@@ -23,31 +23,16 @@ const handler = NextAuth({
     CredentialsProvider({
       name: "Credentials",
       credentials: {
-        email: { label: "Email", type: "text", required: false },
-        password: { label: "Password", type: "password", required: false },
         phone: { label: "Phone", type: "text", required: false },
         otp: { label: "OTP", type: "text", required: false },
         auth: { label: "Auth Type", type: "text", required: false }, // Just for internal check
       },
       async authorize(credentials) {
         try {
-          let payload = {};
-          let apiURL = `${process.env.NEXT_PUBLIC_API_URL}/v1/admin/auth`;
-
-          if (credentials.auth === 'seller') {
-            payload = {
-              phone: credentials.phone,
-              otp: credentials.otp,
-            };
-            apiURL = `${process.env.NEXT_PUBLIC_API_URL}/v1/seller/user/verify-otp`;
-
-          } else {
-            // Default login (email + password)
-            payload = {
-              email: credentials.email,
-              password: credentials.password,
-            };
-          }
+          // Sellers only (phone + OTP). Staff sign in on the admin panel's own domain.
+          if (credentials.auth !== 'seller') return null;
+          const payload = { phone: credentials.phone, otp: credentials.otp };
+          const apiURL = `${process.env.NEXT_PUBLIC_API_URL}/v1/seller/user/verify-otp`;
 
           const res = await fetch(apiURL, {
             method: "POST",
@@ -57,10 +42,9 @@ const handler = NextAuth({
 
 
           const result = await res.json();
-          console.log(result,'api response');
+          // Never log `result`: it holds the seller's login token.
           if (res.ok && result.success && result.data?.token) {
             const decoded = parseJwt(result.data.token);
-            // console.log(result,'result');
             return {
               id: decoded?.id || credentials.email || credentials.phone,
               email: credentials.email || null,
@@ -80,7 +64,7 @@ const handler = NextAuth({
     }),
   ],
   pages: {
-    signIn: "/admin/login",
+    signIn: "/seller/login",
     error: "/unauthorized",
   },
   session: {

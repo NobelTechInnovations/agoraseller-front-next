@@ -1,8 +1,9 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Providers from "./components/providers";
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// Inter, as in Oyklane.
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
@@ -12,19 +13,19 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "SellOnGeniezy - Start Your Selling Journey",
-  description: "Create your account to start selling on Geniezy. Grow your business faster with our seller platform.",
+  title: "Sell on Oykloom – Start your selling journey",
+  description: "Create your account to start selling on Oykloom. Reach buyers near your store with same-day delivery.",
 };
 
 export const viewport = {
-  themeColor: "#6800cd",
+  themeColor: "#0b503d",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-white`}
+        className={`${inter.variable} ${geistMono.variable} antialiased bg-white`}
       >
         <Providers>
           {children}

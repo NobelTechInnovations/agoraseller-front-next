@@ -1,25 +1,86 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Sidebar from './sidebar';
 import Link from 'next/link';
-import { signOut, useSession } from 'next-auth/react';
-import NProgress from 'nprogress';
+import { signOut, useSession, getSession } from 'next-auth/react';
 import RouteProgress from '../RouteProgress';
 import axiosInstance from '../../utils/axios';
-import { getSession } from 'next-auth/react';
+import Logo from '../brand/Logo';
+import { Spinner } from '../ui/Loader';
+import { addProductHref } from '../../utils/sellerLinks';
+
+// The report endpoints answer errors as JSON, which arrives as a Blob here.
+async function blobError(error, fallback) {
+  const data = error?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const body = JSON.parse(await data.text());
+      return body.message || body.error || fallback;
+    } catch { /* not JSON */ }
+  }
+  return error?.response?.data?.message || fallback;
+}
+
+async function downloadReport(path, filename) {
+  const session = await getSession();
+  const response = await axiosInstance.get(path, {
+    responseType: 'blob',
+    headers: { Authorization: `Bearer ${session?.accessToken}` },
+  });
+  const url = window.URL.createObjectURL(response.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Revoking right away can cancel the download in Safari and Firefox.
+  setTimeout(() => window.URL.revokeObjectURL(url), 10000);
+}
 
 export default function DashboardLayout({ children }) {
 
-  const router = useRouter();
   const { data: session } = useSession();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [activeDropdown, setActiveDropdown] = useState(null);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [businessName, setBusinessName] = useState('');
+  const [businessName, setBusinessName] = useState(null); // null while loading
   const [ownerName, setOwnerName] = useState('');
   const [storeId, setStoreId] = useState('');
+  const [downloading, setDownloading] = useState(null);
+  const [reportMessage, setReportMessage] = useState(null);
+  const menusRef = useRef(null);
+
+  // Close the header menus on a click anywhere else.
+  useEffect(() => {
+    const onDown = (e) => {
+      if (menusRef.current && !menusRef.current.contains(e.target)) {
+        setActiveDropdown(null);
+        setIsUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
+
+  useEffect(() => {
+    if (!reportMessage) return undefined;
+    const t = setTimeout(() => setReportMessage(null), 6000);
+    return () => clearTimeout(t);
+  }, [reportMessage]);
+
+  const runReport = async (key, path, filename) => {
+    setActiveDropdown(null);
+    setDownloading(key);
+    try {
+      await downloadReport(path, filename);
+    } catch (error) {
+      setReportMessage(await blobError(error, 'Could not download the report'));
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   useEffect(() => {
     const fetchBusinessName = async () => {
@@ -32,14 +93,17 @@ export default function DashboardLayout({ children }) {
             },
           });
           
-          if (response.data.success && response.data.data.business_details) {
-            setBusinessName(response.data.data.business_details.business_name || '');
-            setOwnerName(response.data.data.personal.name || '');
-            setStoreId(String(response.data.data.personal.id).slice(-6).toUpperCase() || session.user?.phone);
+          if (response.data.success) {
+            const data = response.data.data || {};
+            setBusinessName(data.business_details?.business_name || '');
+            setOwnerName(data.personal?.name || '');
+            setStoreId(data.personal?.id ? String(data.personal.id).slice(-6).toUpperCase() : (session.user?.phone || ''));
+            return;
           }
         }
-      } catch (error) {
-        console.error('Error fetching business name:', error);
+        setBusinessName('');
+      } catch {
+        setBusinessName('');
       }
     };
 
@@ -52,87 +116,24 @@ export default function DashboardLayout({ children }) {
     signOut({ callbackUrl: '/' });
   };
 
+  const today = () => new Date().toISOString().slice(0, 10);
   const navigationItems = [
-
-    {
-      name: 'Add Product', href: `/store-manage/inventory/${btoa(session?.user?.id)}/add`,
-    },
+    { name: 'Add Product', href: addProductHref(session) },
     { name: 'Returns', href: '/store-manage/returns' },
     {
       name: 'Reports',
       items: [
-        { 
-          name: 'Return Report', 
-          href: '/store-manage/reports/returns',
-          onClick: () => {
-            const downloadReturnReport = async () => {
-              try {
-                const session = await getSession();
-                const response = await axiosInstance.get('/v1/seller/dashboard/returns-report',  {
-                  headers: {
-                    Authorization: `Bearer ${session?.accessToken}`,
-                  },
-                });
-                
-                const blob = new Blob([response.data], { 
-                  type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
-                });
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = 'geniezy-return-report.csv';
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
-                document.body.removeChild(a);
-              } catch (error) {
-                console.error('Error downloading return report:', error);
-              }
-            };
-            downloadReturnReport();
-          }
-        },
-        { 
-          name: 'Sale Revenue', 
-          href: '/store-manage/reports/revenue',
-          onClick: () => {
-            const downloadSalesReport = async () => {
-              try {
-                const session = await getSession();
-                const response = await axiosInstance.get('/v1/seller/dashboard/sales-report', {
-                  responseType: 'blob',
-                  headers: {
-                    Authorization: `Bearer ${session?.accessToken}`,
-                  },
-                });
-                
-                const blob = new Blob([response.data], { 
-                  type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
-                });
-                const url = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = 'Geniezy-sales-report.xlsx';
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
-                document.body.removeChild(a);
-              } catch (error) {
-                console.error('Error downloading sales report:', error);
-              }
-            };
-            downloadSalesReport();
-          }
-        }
-      ]
+        { key: 'sales', name: 'Sales report (Excel)', onClick: () => runReport('sales', '/v1/seller/dashboard/sales-report', `oykloom-sales-report-${today()}.xlsx`) },
+        { key: 'returns', name: 'Returns report (CSV)', onClick: () => runReport('returns', '/v1/seller/dashboard/returns-report', `oykloom-returns-report-${today()}.csv`) },
+      ],
     },
     {
       name: 'Support',
       items: [
         { name: 'FAQs', href: '/store-manage/support/faqs' },
-        { name: 'Raise Ticket', href: '/store-manage/support/ticket' }
-      ]
-    }
+        { name: 'Raise Ticket', href: '/store-manage/support/ticket' },
+      ],
+    },
   ];
 
   return (
@@ -144,47 +145,66 @@ export default function DashboardLayout({ children }) {
           <div className="px-6 h-full flex items-center justify-between">
             <div className="flex items-center gap-4">
               <button
+                type="button"
                 onClick={() => setIsSidebarOpen(!isSidebarOpen)}
                 className="text-gray-500 hover:text-gray-600"
+                aria-label={isSidebarOpen ? 'Hide menu' : 'Show menu'}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
               </button>
               <Link href="/store-manage" className="flex items-center gap-3">
-                <img src="/3.png" alt="Seller Hub Logo" className="h-8 w-auto" />
-                <div className="flex items-center gap-2">
-                  <span className="text-xl font-bold text-primary">Seller</span>
-                  <span className="text-sm text-gray-600">| {businessName || 'Unknown Store'}</span>
-                </div>
+                <Logo className="h-7 w-auto" label="Seller" />
+                <span className="hidden border-l border-gray-300 pl-3 text-sm text-gray-600 sm:inline">
+                  {businessName === null
+                    ? <span className="inline-block h-3 w-28 animate-pulse rounded bg-gray-200 align-middle" />
+                    : (businessName || 'Your store')}
+                </span>
               </Link>
             </div>
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-6" ref={menusRef}>
               <nav className="hidden md:flex space-x-6">
                 {navigationItems.map((item, index) => (
                   <div key={index} className="relative group">
                     {item.items ? (
                       <>
-                        <a
-                          onClick={() => setActiveDropdown(activeDropdown === item.name ? null : item.name)}
-                          className="text-gray-600 hover:text-gray-900 text-sm font-medium flex items-center gap-1"
+                        <button
+                          type="button"
+                          onClick={() => { setIsUserMenuOpen(false); setActiveDropdown(activeDropdown === item.name ? null : item.name); }}
+                          aria-expanded={activeDropdown === item.name}
+                          className="!p-0 text-gray-600 hover:text-gray-900 text-sm font-medium flex items-center gap-1 cursor-pointer"
                         >
+                          {(item.items.some((i) => i.key && i.key === downloading)) && <Spinner size={12} />}
                           {item.name}
                           <svg xmlns="http://www.w3.org/2000/svg" className={`h-4 w-4 transition-transform ${activeDropdown === item.name ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                           </svg>
-                        </a>
+                        </button>
                         {activeDropdown === item.name && (
-                          <div className="absolute left-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1 z-50">
+                          <div className="absolute left-0 mt-2 w-52 bg-white rounded-md shadow-lg border border-gray-100 py-1 z-50">
                             {item.items.map((subItem, subIndex) => (
-                              <Link
-                                key={subIndex}
-                                href={subItem.href}
-                                onClick={subItem.onClick}
-                                className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                              >
-                                {subItem.name}
-                              </Link>
+                              subItem.href ? (
+                                <Link
+                                  key={subIndex}
+                                  href={subItem.href}
+                                  onClick={() => setActiveDropdown(null)}
+                                  className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                                >
+                                  {subItem.name}
+                                </Link>
+                              ) : (
+                                <button
+                                  key={subIndex}
+                                  type="button"
+                                  onClick={subItem.onClick}
+                                  disabled={!!downloading}
+                                  className="flex w-full items-center gap-2 !px-4 !py-2 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-60"
+                                >
+                                  {downloading === subItem.key ? <Spinner size={14} /> : null}
+                                  {subItem.name}
+                                </button>
+                              )
                             ))}
                           </div>
                         )}
@@ -202,17 +222,26 @@ export default function DashboardLayout({ children }) {
               </nav>
               <div className="relative">
                 <button
-                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                  type="button"
+                  onClick={() => { setActiveDropdown(null); setIsUserMenuOpen(!isUserMenuOpen); }}
+                  aria-expanded={isUserMenuOpen}
                   className="flex flex-col items-end gap-1"
                 >
                   <span className="text-sm font-medium text-gray-800">{ownerName}</span>
-                  <span className="text-xs text-gray-600">Store ID: {storeId}</span>
+                  {storeId && <span className="text-xs text-gray-600">Store ID: {storeId}</span>}
                 </button>
                 {isUserMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1 z-50">
+                  <div className="absolute right-0 mt-2 w-52 bg-white rounded-md shadow-lg border border-gray-100 py-1 z-50">
+                    <Link href="/store-manage/profile" onClick={() => setIsUserMenuOpen(false)} className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                      Profile
+                    </Link>
+                    <Link href="/store-manage/profile?tab=delivery" onClick={() => setIsUserMenuOpen(false)} className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                      Delivery area
+                    </Link>
                     <button
+                      type="button"
                       onClick={handleLogout}
-                      className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                      className="block w-full text-left !px-4 !py-2 text-sm text-gray-700 hover:bg-gray-100 border-t border-gray-100"
                     >
                       Logout
                     </button>
@@ -222,6 +251,13 @@ export default function DashboardLayout({ children }) {
             </div>
           </div>
         </header>
+
+        {reportMessage && (
+          <div role="alert" className="fixed right-6 top-[72px] z-40 flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700 shadow-sm">
+            {reportMessage}
+            <button type="button" onClick={() => setReportMessage(null)} className="!p-0 text-red-500 hover:text-red-700" aria-label="Dismiss">✕</button>
+          </div>
+        )}
 
         <div className="pt-16 flex">
           {/* Sidebar */}

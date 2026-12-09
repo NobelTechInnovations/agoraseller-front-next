@@ -49,11 +49,11 @@ export default function OnboardingSteps({ currentStep }) {
         let labelStyles = '';
         
         if (isCompleted) {
-          stepStyles = "w-8 h-8 rounded-full bg-white text-[#6800cd] flex items-center justify-center border-2 border-[#6800cd]";
-          labelStyles = "text-xs font-medium text-[#6800cd] mt-1";
+          stepStyles = "w-8 h-8 rounded-full bg-white text-primary flex items-center justify-center border-2 border-primary";
+          labelStyles = "text-xs font-medium text-primary mt-1";
         } else if (isCurrent) {
-          stepStyles = "w-8 h-8 rounded-full bg-[#6800cd] text-white flex items-center justify-center border-4 border-[#f5eeff]";
-          labelStyles = "text-xs font-medium text-[#6800cd] mt-1";
+          stepStyles = "w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center border-4 border-primary-light";
+          labelStyles = "text-xs font-medium text-primary mt-1";
         } else {
           stepStyles = "w-8 h-8 rounded-full bg-white text-gray-400 flex items-center justify-center border-2 border-gray-300";
           labelStyles = "text-xs font-medium text-gray-500 mt-1";

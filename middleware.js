@@ -1,27 +1,31 @@
 import { NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { tokenExpiry } from './app/utils/jwtExpiry';
 
-const PUBLIC_PATHS = [
-  '/unauthorized',
-  '/api/auth',
-  '/admin/login',
-  '/seller/login',
-];
+const PUBLIC_PATHS = ['/unauthorized', '/api/auth', '/seller/login'];
 
-const ADMIN_ONLY_PATHS = ['/admin/dashboard', '/admin/dashboard/:path*'];
+/**
+ * The staff console moved to its own app and domain (web/admin-panel).
+ * Old /admin links go there: ADMIN_URL when set, else this host with
+ * "seller." swapped for "admin." (seller.example.com → admin.example.com).
+ */
+function adminOrigin(req) {
+  if (process.env.ADMIN_URL) return process.env.ADMIN_URL;
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || '';
+  const proto = req.headers.get('x-forwarded-proto') || req.nextUrl.protocol.replace(':', '');
+  if (/^seller\./.test(host)) return `${proto}://${host.replace(/^seller\./, 'admin.')}`;
+  return 'http://localhost:3003';
+}
 
 export async function middleware(req) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
 
-  // Skip middleware for public files and routes
-  if (
-    PUBLIC_PATHS.some(path => pathname.startsWith(path)) ||
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/favicon') ||
-    pathname.startsWith('/images')
-  ) {
-    return NextResponse.next();
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    const path = pathname.replace(/^\/admin/, '') || '/';
+    return NextResponse.redirect(new URL(`${path}${search}`, adminOrigin(req)));
   }
+
+  if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) return NextResponse.next();
 
   try {
     const token = await getToken({
@@ -29,46 +33,39 @@ export async function middleware(req) {
       secret: process.env.NEXTAUTH_SECRET,
       secureCookie: process.env.NODE_ENV === 'production',
     });
-    
-
-    // If no token, and trying to access admin route, don't redirect to it
     if (!token) {
-      if (pathname.startsWith('/admin')) {
-        // If trying to access admin routes without login, do NOT redirect to admin login
-        return NextResponse.redirect(new URL('/seller/login', req.url));
-      }
-
-      // Redirect all other paths to seller login
       const sellerLoginUrl = new URL('/seller/login', req.url);
-      sellerLoginUrl.searchParams.set('callbackUrl', encodeURI(req.url));
+      sellerLoginUrl.searchParams.set('callbackUrl', `${pathname}${search}`);
       return NextResponse.redirect(sellerLoginUrl);
     }
-
-    const role = token.user?.role;
-
-    // If user is not admin, block access to admin routes
-    if (pathname.startsWith('/admin') && role !== 'admin') {
-      return NextResponse.redirect(new URL('/unauthorized', req.url));
+    // The API login inside the session lasts 1 day; the session cookie lasts 30.
+    // Once the API login has run out, end the session and sign in again.
+    const exp = tokenExpiry(token.accessToken);
+    if (exp && exp * 1000 <= Date.now()) {
+      const sellerLoginUrl = new URL('/seller/login', req.url);
+      sellerLoginUrl.searchParams.set('expired', '1');
+      sellerLoginUrl.searchParams.set('callbackUrl', `${pathname}${search}`);
+      const res = NextResponse.redirect(sellerLoginUrl);
+      for (const { name } of req.cookies.getAll()) {
+        if (/next-auth\.session-token/.test(name)) res.cookies.delete(name);
+      }
+      return res;
     }
-
-    // If seller tries to access admin dashboard directly
-    if (ADMIN_ONLY_PATHS.some(path => pathname.startsWith(path)) && role !== 'admin') {
-      return NextResponse.redirect(new URL('/unauthorized', req.url));
-    }
-
     return NextResponse.next();
   } catch (error) {
-    console.error('Middleware error:', error);
+    console.error('Middleware error:', error.message);
     return NextResponse.redirect(new URL('/seller/login', req.url));
   }
 }
 
 export const config = {
   matcher: [
+    '/admin',
     '/admin/:path*',
     '/store-manage/:path*',
     '/onboarding',
     '/onboarding/:path*',
     '/seller/:path*',
+    '/partner/:path*',
   ],
 };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import axiosInstance from '../../../utils/axios';
 import { getSession } from 'next-auth/react';
@@ -16,98 +16,87 @@ const RaiseTicketPage = () => {
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Query types and their sub-options
+  // Subjects and concerns a seller raises with Oykloom
   const queryTypes = {
     'order': {
       label: 'Order Related',
       subQueries: [
-        'Order Delayed',
-        'Order Cancellation',
-        'Wrong Item Received',
-        'Item Missing',
-        'Order Not Received'
+        'Driver did not collect',
+        'Pickup code problem',
+        'Order cancelled by mistake',
+        'Wrong delivery type',
+        'Other order issue'
       ]
     },
     'product': {
       label: 'Product Related',
       subQueries: [
-        'Product Quality Issue',
-        'Product Specification',
-        'Product Availability',
-        'Product Price',
-        'Product Images'
+        'Listing needs fixing',
+        'Product suspended',
+        'Change product category',
+        'Product images',
+        'Other product issue'
       ]
     },
     'payment': {
       label: 'Payment Related',
       subQueries: [
-        'Payment Failed',
-        'Refund Status',
-        'Payment Declined',
-        'Double Payment',
-        'Payment Method Issue'
+        'Payout not received',
+        'Payout failed',
+        'Payout amount looks wrong',
+        'Ads charges',
+        'Other payment issue'
       ]
     },
     'account': {
       label: 'Account Related',
       subQueries: [
-        'Login Issues',
-        'Profile Update',
-        'Account Verification',
-        'Password Reset',
-        'Account Security'
+        'Bank details',
+        'Delivery area',
+        'Profile update',
+        'Account verification',
+        'Login issues'
       ]
     },
     'other': {
       label: 'Other',
       subQueries: [
-        'Technical Issue',
+        'Technical issue',
         'Suggestion',
         'Complaint',
-        'Feedback',
-        'General Inquiry'
+        'General inquiry'
       ]
     }
   };
 
-  // Common questions that will auto-select appropriate options
+  // Common questions that fill in the subject and concern
   const commonQuestions = [
-    {
-      text: "I want to know status of my delivery",
-      queryType: "order",
-      subQuery: "Order Delayed"
-    },
-    {
-      text: "I want to know status of my payment",
-      queryType: "payment",
-      subQuery: "Payment Status"
-    },
-    {
-      text: "I want to raise ticket for changing my details",
-      queryType: "account",
-      subQuery: "Profile Update"
-    },
-    {
-      text: "I received a damaged product",
-      queryType: "product",
-      subQuery: "Product Quality Issue"
-    },
-    {
-      text: "I want to cancel my order",
-      queryType: "order",
-      subQuery: "Order Cancellation"
-    },
-    {
-      text: "My refund is pending",
-      queryType: "payment",
-      subQuery: "Refund Status"
-    }
+    { text: 'My payout hasn’t arrived', queryType: 'payment', subQuery: 'Payout not received' },
+    { text: 'A driver didn’t collect my order', queryType: 'order', subQuery: 'Driver did not collect' },
+    { text: 'Oykloom suspended one of my products', queryType: 'product', subQuery: 'Product suspended' },
+    { text: 'I want to change my bank details', queryType: 'account', subQuery: 'Bank details' },
+    { text: 'I have a question about ad charges', queryType: 'payment', subQuery: 'Ads charges' },
+    { text: 'I need to change a product’s category', queryType: 'product', subQuery: 'Change product category' },
   ];
 
   const handleQuestionClick = (question) => {
     setQueryType(question.queryType);
     setSubQueryType(question.subQuery);
   };
+
+  // Links from the help pages: ?type=payment&concern=Payout%20not%20received&order=…&product=…
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const type = params.get('type');
+    if (type && queryTypes[type]) {
+      setQueryType(type);
+      const concern = params.get('concern');
+      if (concern && queryTypes[type].subQueries.includes(concern)) setSubQueryType(concern);
+    }
+    if (params.get('order')) setOrderId(params.get('order'));
+    if (params.get('product')) setProductId(params.get('product'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const validateForm = () => {
     const newErrors = {};
@@ -326,12 +315,14 @@ const RaiseTicketPage = () => {
             <div className="space-y-2">
                 <ul>
               {commonQuestions.map((question, index) => (
-                <li
-                  key={index}
-                  onClick={() => handleQuestionClick(question)}
-                  className="w-full text-left rounded-md hover:bg-gray-50 hover:underline hover:cursor-pointer p-1 text-sm text-gray-700 transition-colors"
-                >
-                  {question.text}
+                <li key={index}>
+                  <button
+                    type="button"
+                    onClick={() => handleQuestionClick(question)}
+                    className="w-full text-left rounded-md hover:bg-gray-50 hover:underline !p-1 !text-sm text-gray-700 transition-colors"
+                  >
+                    {question.text}
+                  </button>
                 </li>
               ))}
               </ul>

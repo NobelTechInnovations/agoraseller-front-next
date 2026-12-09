@@ -1,8 +1,9 @@
 'use client';
 
+import { PageLoader } from '../../components/ui/Loader';
 import { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader } from "../../admin/components/ui/card";
-import { Button } from "../../admin/components/ui/button";
+import { Card, CardContent, CardHeader } from "../../components/ui/card";
+import { Button } from "../../components/ui/button";
 import {
   Table,
   TableBody,
@@ -10,14 +11,58 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../admin/components/ui/table";
+} from "../../components/ui/table";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Icon } from '@iconify/react';
 import { Eye, Search } from "lucide-react";
 import axiosInstance from "../../utils/axios";
 import { getSession } from "next-auth/react";
 
+// Help links: FAQ answers (#faq-<id>) or a ticket with the concern filled in.
+const FAQ = (id) => `/store-manage/support/faqs#faq-${id}`;
+const TICKET = (type, concern) => `/store-manage/support/ticket?type=${type}&concern=${encodeURIComponent(concern)}`;
+const HELP_TOPICS = [
+  {
+    title: 'Orders & delivery',
+    links: [
+      ['What do I do when a new order arrives?', FAQ('new-order')],
+      ['Same-day vs Standard orders', FAQ('same-day-standard')],
+      ['When do I press “Packed”?', FAQ('packed')],
+      ['A driver didn’t collect my order', TICKET('order', 'Driver did not collect')],
+    ],
+  },
+  {
+    title: 'Payments & ads',
+    links: [
+      ['When do I get paid?', FAQ('when-paid')],
+      ['What is taken from a payout?', FAQ('deductions')],
+      ['How am I charged for ads?', FAQ('ads-charges')],
+      ['My payout hasn’t arrived', TICKET('payment', 'Payout not received')],
+    ],
+  },
+  {
+    title: 'Products & stock',
+    links: [
+      ['How do I update stock quickly?', FAQ('update-stock')],
+      ['Why is my product hidden after an edit?', FAQ('hidden-after-edit')],
+      ['A product was suspended', FAQ('suspended')],
+      ['Change a product’s category', TICKET('product', 'Change product category')],
+    ],
+  },
+  {
+    title: 'Store & account',
+    links: [
+      ['What is my delivery area?', FAQ('delivery-area')],
+      ['Why can’t nearby buyers see my products?', FAQ('not-visible')],
+      ['Where do I see returns?', FAQ('returns')],
+      ['Change my bank details', TICKET('account', 'Bank details')],
+    ],
+  },
+];
+
 export default function SupportPage() {
+  const router = useRouter();
   const [queries, setQueries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -97,66 +142,48 @@ export default function SupportPage() {
 
       {/* Help Categories */}
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 mb-8">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <h2 className="text-lg font-semibold text-gray-800 flex items-center">
             <span className="mr-2">📚</span> Help Categories
           </h2>
-          <div className="relative w-64">
+          <form
+            className="relative w-64"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = new FormData(e.currentTarget).get('q')?.toString().trim();
+              router.push(q ? `/store-manage/support/faqs?q=${encodeURIComponent(q)}` : '/store-manage/support/faqs');
+            }}
+          >
             <input
-              type="text"
+              type="search"
+              name="q"
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm pr-8"
               placeholder="Search help articles..."
+              aria-label="Search help articles"
             />
-            <Search className="absolute right-2 top-2.5 h-4 w-4 text-gray-400" />
-          </div>
+            <button type="submit" aria-label="Search" className="absolute right-1 top-1 !p-1.5 text-gray-400 hover:text-gray-700">
+              <Search className="h-4 w-4" />
+            </button>
+          </form>
         </div>
 
         <div className="grid md:grid-cols-2 gap-6">
-          {/* Orders Help */}
-          <div className="bg-gray-50 rounded-xl p-4 border border-gray-200">
-            <h3 className="text-lg font-semibold text-gray-800 mb-4">Orders</h3>
-            <ul className="space-y-3">
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">How do I cancel my order?</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">Unable to deliver order due to out of stock items</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">How to track my order status?</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">Payment related issues</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Returns Help */}
-          <div className="bg-gray-50 rounded-xl p-4 border border-gray-200">
-            <h3 className="text-lg font-semibold text-gray-800 mb-4">Returns & Refunds</h3>
-            <ul className="space-y-3">
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">How to initiate a return?</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">Return policy information</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">Refund status check</span>
-              </li>
-              <li className="flex items-center text-gray-700 hover:text-blue-600 cursor-pointer transition-colors">
-                <Icon icon="material-symbols:arrow-right" className="mr-2" />
-                <span className="text-sm">Damaged product return process</span>
-              </li>
-            </ul>
-          </div>
+          {HELP_TOPICS.map((topic) => (
+            <div key={topic.title} className="bg-gray-50 rounded-xl p-4 border border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-800 mb-4">{topic.title}</h3>
+              <ul className="space-y-3">
+                {topic.links.map(([label, href]) => (
+                  <li key={label}>
+                    <Link href={href} className="flex items-center text-gray-700 hover:text-blue-600 transition-colors">
+                      <Icon icon="material-symbols:arrow-right" className="mr-2" />
+                      <span className="text-sm">{label}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -174,7 +201,7 @@ export default function SupportPage() {
         </div>
         <div className="overflow-x-auto">
           {loading ? (
-            <div className="text-center py-4">Loading...</div>
+            <PageLoader label="Loading your tickets…" className="!py-8" />
           ) : error ? (
             <div className="text-center py-4 text-red-500">{error}</div>
           ) : (
@@ -214,7 +241,7 @@ export default function SupportPage() {
                           query.status === "closed" 
                             ? "bg-green-100 text-green-800" 
                             : query.status === "in-progress"
-                            ? "bg-blue-100 text-blue-800"
+                            ? "bg-info-100 text-info-800"
                             : "bg-yellow-100 text-yellow-800"
                         }`}>
                           {query.status.charAt(0).toUpperCase() + query.status.slice(1)}

@@ -4,8 +4,12 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { checkFile, uploadFile } from '../../../../utils/uploadImage';
 import axiosInstance from '../../../../utils/axios';
+import HtmlDescriptionField, { HTML_DESCRIPTION_MAX } from '../../_components/HtmlDescriptionField';
+import productApi from '../../_components/api';
+import { useAiAvailable, AiWriteButton, keywordsText, keywordsList } from '../../_components/aiWrite';
+import { apiError } from '../../../../utils/apiError';
 import { getSession } from 'next-auth/react';
 
 const AddProduct = () => {
@@ -18,6 +22,15 @@ const AddProduct = () => {
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [htmlDescription, setHtmlDescription] = useState('');
+  const [metaTitle, setMetaTitle] = useState('');
+  const [metaDescription, setMetaDescription] = useState('');
+  const [keywords, setKeywords] = useState('');
+  const aiAvailable = useAiAvailable();
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNote, setAiNote] = useState(null); // { tone, text }
+  const [aiUndo, setAiUndo] = useState(null); // what the seller had before "Write with AI"
+  const [aiAttrs, setAiAttrs] = useState(null); // { categoryId, attributes } carried to the next step
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingCategories, setIsLoadingCategories] = useState(false);
   const [currentCategories, setCurrentCategories] = useState([]);
@@ -26,15 +39,6 @@ const AddProduct = () => {
   const params = useParams();
   const sellerId = params.sellerid;
   const MAX_IMAGES = 7;
-
-  // Initialize S3 client
-  const s3Client = new S3Client({
-    region: process.env.NEXT_PUBLIC_AWS_REGION,
-    credentials: {
-      accessKeyId: process.env.NEXT_PUBLIC_AWS_ACCESS_KEY,
-      secretAccessKey: process.env.NEXT_PUBLIC_AWS_SECRET_KEY,
-    },
-  });
 
   // Fetch master categories
   const fetchMasterCategories = async () => {
@@ -80,40 +84,6 @@ const AddProduct = () => {
 
   // Sample child categories - Remove this as we'll use API data
   const childCategories = {};
-
-  const uploadToS3 = async (file) => {
-    try {
-      // Generate a clean file name
-      const timestamp = Date.now();
-      const originalName = file.name.replace(/[^a-zA-Z0-9.]/g, '-'); // Replace special chars with hyphens
-      const fileName = `${timestamp}-${originalName}`;
-      const key = `products/${fileName}`;
-
-      // Convert File to Buffer
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      // Upload to S3
-      const command = new PutObjectCommand({
-        Bucket: process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME,
-        Key: key,
-        Body: buffer,
-        ContentType: file.type,
-      });
-
-      await s3Client.send(command);
-
-      // Return the S3 URL with proper encoding
-      const encodedKey = encodeURIComponent(key);
-      return {
-        url: `https://${process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME}.s3.${process.env.NEXT_PUBLIC_AWS_REGION}.amazonaws.com/${encodedKey}`,
-        key: key
-      };
-    } catch (error) {
-      console.error('Error uploading to S3:', error);
-      throw error;
-    }
-  };
 
   const handleNextClick = async (category) => {
     if (category.hasChildren) {
@@ -166,29 +136,20 @@ const AddProduct = () => {
         setUploadError(`Only the first ${remainingSlots} image${remainingSlots !== 1 ? 's' : ''} ${remainingSlots !== 1 ? 'were' : 'was'} added. ${rejectedCount} image${rejectedCount !== 1 ? 's' : ''} ${rejectedCount !== 1 ? 'were' : 'was'} rejected due to the ${MAX_IMAGES} image limit.`);
       }
       
-      // Upload each file to S3 and create preview
+      // Each photo goes through the seller API (it checks and stores the file); keep a local preview
       const uploadPromises = filesToUpload.map(async (file) => {
+        const problem = checkFile(file);
+        if (problem) throw new Error(`${file.name}: ${problem}`);
         try {
-          // Validate file type
-          if (!file.type.startsWith('image/')) {
-            throw new Error(`${file.name} is not a valid image file`);
-          }
-
-          // Validate file size (10MB limit)
-          if (file.size > 10 * 1024 * 1024) {
-            throw new Error(`${file.name} is too large. Maximum size is 10MB`);
-          }
-
-          const s3Result = await uploadToS3(file);
+          const storedUrl = await uploadFile(file, 'products');
           return {
             url: URL.createObjectURL(file), // Local preview
             name: file.name,
-            s3Url: s3Result.url,
-            s3Key: s3Result.key
+            storedUrl,
           };
         } catch (error) {
-          console.error('Error uploading file to S3:', error);
-          throw new Error(`Failed to upload ${file.name}: ${error.message}`);
+          console.error('Error uploading photo:', error);
+          throw new Error(`Failed to upload ${file.name}: ${apiError(error, 'please try again')}`);
         }
       });
 
@@ -255,6 +216,47 @@ const AddProduct = () => {
     setUploadError(null);
   };
 
+  // AI writes the title, description and search text from what the seller typed.
+  const writeWithAi = async () => {
+    setAiNote(null);
+    if (!title.trim() && !description.trim()) {
+      setAiNote({ tone: 'error', text: 'Type the product name or a few words about it first.' });
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const s = await productApi.aiWrite({
+        title,
+        description,
+        html_description: htmlDescription,
+        category_id: selectedCategory?._id,
+      });
+      setAiUndo({ title, description, metaTitle, metaDescription, keywords });
+      if (s.title) setTitle(s.title);
+      if (s.description) setDescription(s.description);
+      if (s.meta_title) setMetaTitle(s.meta_title);
+      if (s.meta_description) setMetaDescription(s.meta_description);
+      if (s.keywords?.length) setKeywords(keywordsText(s.keywords));
+      setAiAttrs({ categoryId: selectedCategory?._id || null, attributes: s.attributes || [] });
+      setAiNote({ tone: 'ok', text: 'AI wrote the title, description and search text. Check them, then continue. The next step fills the product details too.' });
+    } catch (err) {
+      setAiNote({ tone: 'error', text: apiError(err, 'The AI couldn’t write that just now. Try again in a moment.') });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+  const undoAi = () => {
+    if (!aiUndo) return;
+    setTitle(aiUndo.title);
+    setDescription(aiUndo.description);
+    setMetaTitle(aiUndo.metaTitle);
+    setMetaDescription(aiUndo.metaDescription);
+    setKeywords(aiUndo.keywords);
+    setAiUndo(null);
+    setAiAttrs(null);
+    setAiNote(null);
+  };
+
   const handleSaveAndNext = async () => {
     if (!selectedCategory) {
       setUploadError('Please select a category');
@@ -271,6 +273,11 @@ const AddProduct = () => {
       return;
     }
 
+    if (htmlDescription.length > HTML_DESCRIPTION_MAX) {
+      setUploadError('Keep the HTML description under 60,000 characters');
+      return;
+    }
+
     setIsSubmitting(true);
     setUploadError(null);
 
@@ -279,16 +286,27 @@ const AddProduct = () => {
         product: {
           category_id: selectedCategory._id
         },
-        images: uploadedImages.map(img => img.s3Url),
+        images: uploadedImages.map(img => img.storedUrl),
         title: {
           title: title.trim(),
-          description: description.trim()
+          description: description.trim(),
+          html_description: htmlDescription.trim(),
+          meta_title: metaTitle.trim(),
+          meta_description: metaDescription.trim(),
+          meta_details: keywordsList(keywords)
         }
       };
 
       const response = await axiosInstance.post('/v1/seller/product', payload);
       
       if (response.data.success) {
+        // The seller used AI here: the details step fills the product details with AI as well.
+        if (aiAttrs) {
+          try {
+            const sameCategory = aiAttrs.categoryId && String(aiAttrs.categoryId) === String(selectedCategory._id);
+            sessionStorage.setItem(`oykloom-ai:${response.data.data.product.product_id}`, JSON.stringify({ attributes: sameCategory ? aiAttrs.attributes : null }));
+          } catch { /* private mode: the seller can still press the button on the next step */ }
+        }
         // Navigate to next screen with seller ID and product ID
         router.push(`/store-manage/inventory/${sellerId}/add/${response.data.data.product.product_id}`);
       } else {
@@ -320,6 +338,22 @@ const AddProduct = () => {
             <div className="bg-white p-6 rounded-sm border border-gray-200">
               <form>
                 <div className="grid grid-cols-2 gap-6">
+                  {aiAvailable && (
+                    <div className="col-span-2 border border-gray-300 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-gray-700">
+                          Type the product name or a few words about it. AI writes the title, description and search text, and fills the product details on the next step. You can change everything.
+                        </p>
+                        <AiWriteButton onClick={writeWithAi} busy={aiBusy} disabled={isSubmitting} />
+                      </div>
+                      {aiNote && (
+                        <p role={aiNote.tone === 'error' ? 'alert' : 'status'} className={`mt-3 text-sm ${aiNote.tone === 'error' ? 'text-red-600' : 'text-green-700'}`}>
+                          {aiNote.text}
+                          {aiNote.tone === 'ok' && aiUndo && <> <button type="button" className="font-medium underline" onClick={undoAi}>Undo</button></>}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div className="col-span-2 bg-gray-100 p-4">
                     <p className="text-sm text-gray-600">
                       The product title should summarize the most important product details in short, concise and informative manner. Customer should be able to 
@@ -358,6 +392,41 @@ const AddProduct = () => {
                       onChange={(e) => setDescription(e.target.value)}
                       className="mt-1 p-1 block w-full border border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"
                     />
+                  </div>
+
+                  <div className="col-span-2">
+                    <HtmlDescriptionField
+                      value={htmlDescription}
+                      onChange={setHtmlDescription}
+                      className="mt-1 p-2 block w-full border border-gray-300 focus:border-indigo-500 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div className="col-span-2 bg-gray-100 p-4">
+                    <p className="text-sm text-gray-600">
+                      <b>Search and SEO (optional).</b> How this product shows in search results. Left blank, the title and description are used.
+                    </p>
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="meta-title" className="block font-bold text-sm text-gray-700 mb-1">Search title</label>
+                    <input id="meta-title" value={metaTitle} maxLength={70} onChange={(e) => setMetaTitle(e.target.value)}
+                      placeholder={title || 'Shown as the page title in search results'}
+                      className="mt-1 p-1 block w-full border border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" />
+                    <p className="mt-1 text-xs text-gray-500">{metaTitle.trim().length}/60 characters recommended.</p>
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="meta-description" className="block font-bold text-sm text-gray-700 mb-1">Search description</label>
+                    <textarea id="meta-description" rows={2} value={metaDescription} maxLength={160} onChange={(e) => setMetaDescription(e.target.value)}
+                      placeholder="One sentence about the product, shown under the title in search results"
+                      className="mt-1 p-1 block w-full border border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" />
+                    <p className="mt-1 text-xs text-gray-500">{metaDescription.trim().length}/155 characters recommended.</p>
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="keywords" className="block font-bold text-sm text-gray-700 mb-1">Search keywords</label>
+                    <input id="keywords" value={keywords} onChange={(e) => setKeywords(e.target.value)}
+                      placeholder="e.g. cotton t-shirt, block print, summer wear"
+                      className="mt-1 p-1 block w-full border border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" />
+                    <p className="mt-1 text-xs text-gray-500">Separate with commas. Buyers who search for these words find this product.</p>
                   </div>
 
                   {/* Category Selection */}
@@ -492,14 +561,14 @@ const AddProduct = () => {
                         ref={fileInputRef}
                         onChange={uploadedImages.length >= MAX_IMAGES ? null : handleFileUpload}
                         multiple
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp"
                         disabled={uploadedImages.length >= MAX_IMAGES}
                       />
                     </label>
                     {uploadedImages.length < MAX_IMAGES && <p className="pl-1">or drag and drop</p>}
                   </div>
                   {uploadedImages.length < MAX_IMAGES ? (
-                    <p className="text-xs text-gray-500">PNG, JPG, GIF up to 10MB</p>
+                    <p className="text-xs text-gray-500">JPG, PNG or WebP, up to 5 MB each</p>
                   ) : (
                     <p className="text-xs text-gray-500">You&apos;ve reached the maximum of {MAX_IMAGES} images</p>
                   )}

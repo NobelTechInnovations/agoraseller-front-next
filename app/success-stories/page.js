@@ -47,7 +47,7 @@ export default function SuccessStoriesPage() {
               <FaQuoteLeft className="text-primary/10 text-6xl absolute top-4 left-4" />
               <div className="relative">
                 <p className="text-gray-700 mb-4 pl-6 pt-4 text-lg italic">
-                &quot;I joined Geniezy in 2018, and leveraged their superior logistics network. Starting small business, 
+                &quot;I joined Oykloom in 2018, and leveraged their superior logistics network. Starting small business, 
                 we now generate R₹2,000 lac+ a year from overseas, with stellar marketplace support.&quot;
                 </p>
               </div>
@@ -74,21 +74,21 @@ export default function SuccessStoriesPage() {
               name: "Rajesh Kumar",
               business: "Fashion Store",
               image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-              text: "Joining Geniezy was the best business decision I made. My sales have increased by 300% in just 6 months!",
+              text: "Joining Oykloom was the best business decision I made. My sales have increased by 300% in just 6 months!",
             },
             {
               id: 2,
               name: "Priya Sharma",
               business: "Home Decor",
               image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-              text: "The seller tools provided by Geniezy make managing my business so much easier. The payments are always on time.",
+              text: "The seller tools provided by Oykloom make managing my business so much easier. The payments are always on time.",
             },
             {
               id: 3,
               name: "Vikram Singh",
               business: "Electronics",
               image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-              text: "The reach that Geniezy provides is incredible. I&apos;m getting orders from places I never imagined I could sell to.",
+              text: "The reach that Oykloom provides is incredible. I&apos;m getting orders from places I never imagined I could sell to.",
             },
           ].map((t) => (
             <div key={t.id} className="bg-white shadow-xl rounded-xl p-6 flex flex-col items-center border border-gray-200 hover:shadow-2xl transition-all hover:border-primary/20 relative overflow-hidden group">
@@ -114,9 +114,9 @@ export default function SuccessStoriesPage() {
         <div className="mt-12 bg-gradient-to-r from-primary/5 to-blue-50 p-8 rounded-lg shadow-md">
           <div className="flex flex-col items-center text-center">
             <h3 className="text-xl font-bold text-gray-800 mb-4">Start Your Success Story Today</h3>
-            <p className="text-gray-600 mb-6 max-w-2xl">Join thousands of successful sellers who have transformed their business with Geniezy. Low fees, quick payments, and dedicated support — everything you need to grow.</p>
+            <p className="text-gray-600 mb-6 max-w-2xl">Join thousands of successful sellers who have transformed their business with Oykloom. Low fees, quick payments, and dedicated support — everything you need to grow.</p>
             <Link
-              href="/seller/register"
+              href="/seller/login"
               className="bg-primary text-white px-8 py-3 rounded-md hover:bg-primary-dark transition-colors font-medium shadow-md hover:shadow-lg"
             >
               Register as a Seller
@@ -184,17 +184,17 @@ export default function SuccessStoriesPage() {
 
                 <p className="text-xs text-center text-gray-600">
                   By continuing, you agree to our{" "}
-                  <Link href="#" className="text-primary hover:underline">Terms & Conditions</Link>
+                  <span className="font-medium text-gray-700">Terms & Conditions</span>
                   {" "}and{" "}
-                  <Link href="#" className="text-primary hover:underline">Privacy Policy</Link>
+                  <span className="font-medium text-gray-700">Privacy Policy</span>
                 </p>
               </div>
               
               <div className="mt-8 pt-6 border-t border-gray-200">
                 <p className="text-sm text-center text-gray-600">
-                  New to Geniezy?{" "}
+                  New to Oykloom?{" "}
                   <Link
-                    href="/seller/register"
+                    href="/seller/login"
                     className="text-primary font-medium hover:underline"
                     onClick={() => setIsLoginOpen(false)}
                   >

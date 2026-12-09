@@ -7,9 +7,13 @@ import Link from 'next/link';
 import { use } from 'react';
 import axiosInstance from '../../../../../utils/axios';
 import { getSession } from 'next-auth/react';
-import { S3Client, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { checkFile, uploadFile } from '../../../../../utils/uploadImage';
 import Select from 'react-select';
+import CreatableSelect from 'react-select/creatable';
+import { usePayoutEstimates, PayoutBreakdown, YouReceiveLine } from '../../../../../components/inventory/PayoutEstimate';
+import productApi from '../../../_components/api';
+import { useAiAvailable, AiWriteButton } from '../../../_components/aiWrite';
+import { apiError as apiErrorText } from '../../../../../utils/apiError';
 
 
 
@@ -96,6 +100,11 @@ const ProductDetailsPage = ({ params }) => {
 
   // Form state
   const [attributeValues, setAttributeValues] = useState({});
+  const aiAvailable = useAiAvailable();
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNote, setAiNote] = useState(null); // { tone, text }
+  const [aiUndo, setAiUndo] = useState(null); // the details before AI filled them
+  const aiStarted = useRef(false);
   const [variantSelections, setVariantSelections] = useState({});
   const [variantCombinations, setVariantCombinations] = useState([]);
   const [errors, setErrors] = useState({});
@@ -114,49 +123,15 @@ const ProductDetailsPage = ({ params }) => {
   const [hasVariations, setHasVariations] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [apiError, setApiError] = useState('');
+  // What the seller receives after Oykloom's fees, for the price (or each variation's price).
+  const payout = usePayoutEstimates({
+    prices: hasVariations ? variantCombinations.map((c) => c.price) : [sellingPrice],
+    weightG: productWeight,
+    categoryId: product?.category?._id,
+  });
   
 
 
-  // Initialize S3 client
-  const s3Client = new S3Client({
-    region: process.env.NEXT_PUBLIC_AWS_REGION,
-    credentials: {
-      accessKeyId: process.env.NEXT_PUBLIC_AWS_ACCESS_KEY,
-      secretAccessKey: process.env.NEXT_PUBLIC_AWS_SECRET_KEY,
-    },
-  });
-
-  // Function to get pre-signed URL
-  const getPresignedUrl = async (key) => {
-    try {
-      const command = new GetObjectCommand({
-        Bucket: process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME,
-        Key: key,
-      });
-      return await getSignedUrl(s3Client, command, { expiresIn: 3600 }); // URL expires in 1 hour
-    } catch (error) {
-      console.error('Error generating pre-signed URL:', error);
-      return null;
-    }
-  };
-
-  // Function to extract key from S3 URL
-  const getKeyFromUrl = (url) => {
-    try {
-      const urlObj = new URL(url);
-      return decodeURIComponent(urlObj.pathname.substring(1)); // Remove leading slash and decode
-    } catch (error) {
-      console.error('Error parsing S3 URL:', error);
-      return null;
-    }
-  };
-
-  // Function to convert S3 URL to our API URL
-  const getApiImageUrl = (s3Url) => {
-    const key = getKeyFromUrl(s3Url);
-    if (!key) return null;
-    return `/api/images/${key}`;
-  };
 
   const handleAttributeChange = (attributeName, value) => {
     setAttributeValues(prev => ({
@@ -301,50 +276,11 @@ const ProductDetailsPage = ({ params }) => {
     setVariantCombinations(prev => prev.filter((_, index) => index !== indexToDelete));
   };
 
-  // Update predefinedBrands format for react-select
-  const predefinedBrands = [
-    { value: '', label: 'Select Brand', isDisabled: true },
-    { value: 'generic', label: 'Generic Product' },
-    { value: 'samsung', label: 'Samsung' },
-    { value: 'apple', label: 'Apple' },
-    { value: 'nokia', label: 'Nokia' },
-    { value: 'mi', label: 'Mi' },
-  ];
+  // "Generic" for unbranded goods; any other brand is typed in (the list can't know every brand).
+  const brandOptions = [{ value: 'generic', label: 'Generic (no brand)' }];
 
-  // Add S3 direct upload functionality
-  const uploadToS3 = async (file, folder = 'products') => {
-    try {
-      // Generate a clean file name
-      const timestamp = Date.now();
-      const originalName = file.name.replace(/[^a-zA-Z0-9.]/g, '-'); // Replace special chars with hyphens
-      const fileName = `${timestamp}-${originalName}`;
-      const key = `${folder}/${fileName}`;
-
-      // Convert File to Buffer
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      // Upload to S3
-      const command = new PutObjectCommand({
-        Bucket: process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME,
-        Key: key,
-        Body: buffer,
-        ContentType: file.type,
-      });
-
-      await s3Client.send(command);
-
-      // Return the S3 URL with proper encoding
-      const encodedKey = encodeURIComponent(key);
-      return {
-        url: `https://${process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME}.s3.${process.env.NEXT_PUBLIC_AWS_REGION}.amazonaws.com/${encodedKey}`,
-        key: key
-      };
-    } catch (error) {
-      console.error('Error uploading to S3:', error);
-      throw error;
-    }
-  };
+  // Uploads go through the seller API, which checks and stores the file and answers its public link.
+  const storeFile = async (file, folder = 'products') => ({ url: await uploadFile(file, folder) });
 
   // Update brand document upload handler to just store the file
   const handleBrandDocumentUpload = (e) => {
@@ -372,6 +308,12 @@ const ProductDetailsPage = ({ params }) => {
     if (!files || files.length === 0) return;
   
     const imageFiles = Array.from(files);
+    const problem = imageFiles.map((f) => checkFile(f)).find(Boolean);
+    if (problem) {
+      setApiError(`Photo for variation ${index + 1}: ${problem}`);
+      event.target.value = '';
+      return;
+    }
   
     // Store the files outside of React state
     imageFilesRef.current[index] = imageFiles;
@@ -409,7 +351,7 @@ const ProductDetailsPage = ({ params }) => {
       }
       
       try {
-        // Upload each file to S3
+        // Upload each file through the seller API
         const uploadedUrls = [];
         const files = imageFilesRef.current[i];
         
@@ -417,8 +359,8 @@ const ProductDetailsPage = ({ params }) => {
           for (let j = 0; j < files.length; j++) {
             const file = files[j];
             console.log(`Uploading variation image ${j+1} for combination ${i+1}...`);
-            const s3Result = await uploadToS3(file, 'variations');
-            uploadedUrls.push(s3Result.url);
+            const stored = await storeFile(file, 'variations');
+            uploadedUrls.push(stored.url);
           }
           
           // Store the uploaded URLs
@@ -496,6 +438,81 @@ const ProductDetailsPage = ({ params }) => {
     return Object.keys(newErrors).length === 0;
   };
   
+  // ───────── AI fills the product details (only the empty ones, and only with allowed options)
+  const valuesRef = useRef(attributeValues);
+  valuesRef.current = attributeValues;
+  const applyAiAttributes = (suggestions) => {
+    const defs = (product?.attributes || []).filter((a) => a.type === 'meta');
+    const current = valuesRef.current; // the latest values, also after waiting for the AI
+    const next = { ...current };
+    const filledNames = [];
+    for (const a of suggestions || []) {
+      const def = defs.find((d) => d.name === a?.name);
+      if (!def || String(next[def.name] ?? '').trim() || !String(a.value ?? '').trim()) continue;
+      if (def.options?.length && !def.options.some((o) => o.value === a.value)) continue;
+      next[def.name] = a.value;
+      filledNames.push(def.name);
+    }
+    if (filledNames.length) {
+      setAiUndo(current);
+      setAttributeValues(next);
+      setErrors((e) => {
+        const left = { ...e };
+        filledNames.forEach((n) => delete left[n]);
+        return left;
+      });
+    }
+    return filledNames.length;
+  };
+
+  const fillWithAi = async () => {
+    if (!product) return;
+    setAiNote(null);
+    setAiBusy(true);
+    try {
+      const s = await productApi.aiWrite({
+        title: product.title || '',
+        description: product.description || '',
+        html_description: product.html_description || '',
+        brand,
+        category_id: product.category_id?._id || product.category?._id,
+        attributes: Object.entries(attributeValues).map(([name, value]) => ({ name, value })),
+      });
+      showFilled(applyAiAttributes(s.attributes));
+    } catch (err) {
+      setAiNote({ tone: 'error', text: apiErrorText(err, 'The AI couldn’t fill the details just now. Try again in a moment.') });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const showFilled = (filled) => {
+    setAiNote(filled
+      ? { tone: 'ok', text: `AI filled ${filled} detail${filled === 1 ? '' : 's'} from your title and description. Check them, then add the price and stock.` }
+      : { tone: 'ok', text: 'AI found nothing more to fill. Fill the remaining details yourself.' });
+  };
+
+  const undoAi = () => {
+    if (aiUndo) setAttributeValues(aiUndo);
+    setAiUndo(null);
+    setAiNote(null);
+  };
+
+  // The seller used "Write with AI" on the first step: fill the details without another click.
+  useEffect(() => {
+    if (!product || aiStarted.current) return;
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(`oykloom-ai:${productId}`) || 'null');
+      sessionStorage.removeItem(`oykloom-ai:${productId}`);
+    } catch { saved = null; }
+    if (!saved) return;
+    aiStarted.current = true;
+    if (saved.attributes?.length) showFilled(applyAiAttributes(saved.attributes));
+    else fillWithAi();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product, productId]);
+
   const handleSaveAndNext = async () => {
     if (!validateForm()) return;
     
@@ -507,15 +524,15 @@ const ProductDetailsPage = ({ params }) => {
       const session = await getSession();
       console.log("Session obtained, starting uploads");
       
-      // Step 1: Handle all S3 uploads first
+      // Step 1: Handle all uploads first
       
       // Upload brand document if provided
       let brandDocumentUrl = null;
       if (brand !== 'generic' && brandDocument) {
         try {
           console.log('Uploading brand document...');
-          const s3Result = await uploadToS3(brandDocument, 'documents');
-          brandDocumentUrl = s3Result.url;
+          const stored = await storeFile(brandDocument, 'documents');
+          brandDocumentUrl = stored.url;
           console.log('Brand document uploaded successfully:', brandDocumentUrl);
         } catch (error) {
           console.error('Error uploading brand document:', error);
@@ -543,7 +560,7 @@ const ProductDetailsPage = ({ params }) => {
           }
           
           try {
-            // Upload each file to S3
+            // Upload each file through the seller API
             const uploadedUrls = [];
             const files = imageFilesRef.current[i];
             
@@ -551,8 +568,8 @@ const ProductDetailsPage = ({ params }) => {
               for (let j = 0; j < files.length; j++) {
                 const file = files[j];
                 console.log(`Uploading variation image ${j+1} for combination ${i+1}...`);
-                const s3Result = await uploadToS3(file, 'variations');
-                uploadedUrls.push(s3Result.url);
+                const stored = await storeFile(file, 'variations');
+                uploadedUrls.push(stored.url);
               }
               
               // Store the uploaded URLs
@@ -710,17 +727,17 @@ const ProductDetailsPage = ({ params }) => {
         console.log("API Response:", response.data);
         
         if (response.data.success) {
-          console.log("Product details saved successfully!");
-          
-          // Show success message
           setApiError('');
-          const nextUrl = `/store-manage/inventory/listing`;
-          console.log(`Redirecting to: ${nextUrl}`);
-          
-          // Give a short delay to show success feedback
-          setTimeout(() => {
-            router.push(nextUrl);
-          }, 500);
+          const status = response.data.data?.status;
+          // Can't go live yet: open the edit page, which lists what to change.
+          if (status === 'varification_failed') {
+            router.push(`/store-manage/inventory/${sellerid}/edit/${apiProductId}`);
+            return;
+          }
+          try {
+            sessionStorage.setItem('oykloom-listing-flash', JSON.stringify({ tone: 'ok', text: response.data.message || 'Saved.' }));
+          } catch { /* the listing still shows the status */ }
+          router.push('/store-manage/inventory/listing');
         } else {
           // Handle API error
           setApiError(response.data.message || 'Failed to save product details. Please try again.');
@@ -765,9 +782,10 @@ const ProductDetailsPage = ({ params }) => {
           setProduct(productData);
           setCategoryPath(productData.category);
 
-          // Convert S3 URLs to our API URLs
+          // Photos are public links (stored by the API): show them as they are
+          const photoUrl = (img) => (typeof img === 'string' ? img : img?.url || '');
           if (productData.thumbnail_image) {
-            const thumbnailUrl = getApiImageUrl(productData.thumbnail_image);
+            const thumbnailUrl = photoUrl(productData.thumbnail_image);
             if (thumbnailUrl) {
               setImageUrls(prev => ({ ...prev, thumbnail: thumbnailUrl }));
             }
@@ -775,7 +793,7 @@ const ProductDetailsPage = ({ params }) => {
 
           if (productData.gallery_images && productData.gallery_images.length > 0) {
             const galleryUrls = productData.gallery_images
-              .map(getApiImageUrl)
+              .map(photoUrl)
               .filter(url => url);
             setImageUrls(prev => ({ ...prev, gallery: galleryUrls }));
           }
@@ -858,10 +876,21 @@ const ProductDetailsPage = ({ params }) => {
                     <div className="grid grid-cols-2 gap-6">
                       {/* Product Attributes Section */}
                       <div className="col-span-2 bg-gray-100 p-4">
-                        <h4 className="font-medium text-gray-800">Product Attributes</h4>
-                        <p className="text-sm text-gray-600">
-                          Provide information about the product&apos;s attributes.
-                        </p>
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <h4 className="font-medium text-gray-800">Product Attributes</h4>
+                            <p className="text-sm text-gray-600">
+                              Provide information about the product&apos;s attributes.{aiAvailable ? ' AI can fill them from your title and description.' : ''}
+                            </p>
+                          </div>
+                          {aiAvailable && <AiWriteButton onClick={fillWithAi} busy={aiBusy} disabled={isSubmitting} label="Fill details with AI" />}
+                        </div>
+                        {aiNote && (
+                          <p role={aiNote.tone === 'error' ? 'alert' : 'status'} className={`mt-3 text-sm ${aiNote.tone === 'error' ? 'text-red-600' : 'text-green-700'}`}>
+                            {aiNote.text}
+                            {aiNote.tone === 'ok' && aiUndo && <> <button type="button" className="font-medium underline" onClick={undoAi}>Undo</button></>}
+                          </p>
+                        )}
                       </div>
                       
                       {/* Meta Attributes */}
@@ -917,7 +946,7 @@ const ProductDetailsPage = ({ params }) => {
                                 id={attribute.name}
                                 value={attributeValues[attribute.name] || ''}
                                 onChange={(e) => handleAttributeChange(attribute.name, e.target.value)}
-                                className={`mt-1 block w-full border ${errors[attribute.name] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                                className={`mt-1 block w-full border ${errors[attribute.name] ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
                                 placeholder={`Enter ${attribute.name}`}
                                 required={attribute.isRequired}
                               />
@@ -942,21 +971,24 @@ const ProductDetailsPage = ({ params }) => {
                         <label htmlFor="brand" className="block font-bold text-sm text-gray-700 mb-1">
                           Brand*
                         </label>
-                        <Select
-                          id="brand"
-                          options={predefinedBrands}
-                          value={predefinedBrands.find(option => option.value === brand)}
+                        <CreatableSelect
+                          inputId="brand"
+                          options={brandOptions}
+                          value={brand ? (brandOptions.find(option => option.value === brand) || { value: brand, label: brand }) : null}
                           onChange={(selectedOption) => {
-                            setBrand(selectedOption.value);
-                            if (selectedOption.value === 'generic') {
+                            const value = selectedOption?.value?.trim() || '';
+                            setBrand(value);
+                            if (!value || value === 'generic') {
                               setBrandDocument(null);
                               setBrandDocumentError('');
                             }
                           }}
+                          formatCreateLabel={(value) => `Use “${value}”`}
+                          isClearable
                           className="basic-select"
                           classNamePrefix="select"
                           isSearchable={true}
-                          placeholder="Search and select brand..."
+                          placeholder="Search or type a brand (pick Generic if it has none)..."
                           styles={{
                             control: (base) => ({
                               ...base,
@@ -1038,7 +1070,7 @@ const ProductDetailsPage = ({ params }) => {
                           id="manufacturer"
                           value={manufacturer}
                           onChange={(e) => setManufacturer(e.target.value)}
-                          className="mt-1 block w-full border border-gray-900 focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2"
+                          className="mt-1 block w-full border border-gray-300 focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2"
                           placeholder="Enter manufacturer name"
                         />
                       </div>
@@ -1094,7 +1126,7 @@ const ProductDetailsPage = ({ params }) => {
                                 id="mrpPrice"
                                 value={mrpPrice}
                                 onChange={(e) => setMrpPrice(e.target.value)}
-                                className={`mt-1 block w-full pl-1 border ${errors.mrpPrice ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                                className={`mt-1 block w-full pl-1 border ${errors.mrpPrice ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
                                 placeholder="0.00"
                                 min="0"
                                 step="0.01"
@@ -1114,7 +1146,7 @@ const ProductDetailsPage = ({ params }) => {
                                 id="sellingPrice"
                                 value={sellingPrice}
                                 onChange={(e) => setSellingPrice(e.target.value)}
-                                className={`mt-1 block w-full pl-1 border ${errors.sellingPrice ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                                className={`mt-1 block w-full pl-1 border ${errors.sellingPrice ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
                                 placeholder="0.00"
                                 min="0"
                                 step="0.01"
@@ -1133,13 +1165,40 @@ const ProductDetailsPage = ({ params }) => {
                               id="stockQty"
                               value={stockQty}
                               onChange={(e) => setStockQty(e.target.value)}
-                              className={`mt-1 block w-full border ${errors.stockQty ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                              className={`mt-1 block w-full border ${errors.stockQty ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
                               placeholder="0"
                               min="0"
                               step="1"
                             />
                             {errors.stockQty && <p className="mt-1 text-sm text-red-600">{errors.stockQty}</p>}
                           </div>
+
+                          {/* Product Weight */}
+                          <div className="col-span-1">
+                            <label htmlFor="productWeight" className="block font-bold text-sm text-gray-700 mb-1">
+                              Packed weight (grams)
+                            </label>
+                            <input
+                              type="number"
+                              id="productWeight"
+                              value={productWeight}
+                              onChange={(e) => setProductWeight(e.target.value)}
+                              className={`mt-1 block w-full border ${errors.productWeight ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                              placeholder="e.g. 500"
+                              min="0"
+                              step="1"
+                            />
+                            <p className="mt-1 text-xs text-gray-500">Sets the delivery fee: ₹49 up to 500 g, +₹25 per extra 500 g.</p>
+                            {errors.productWeight && <p className="mt-1 text-sm text-red-600">{errors.productWeight}</p>}
+                          </div>
+
+                          <PayoutBreakdown
+                            className="col-span-2"
+                            estimate={payout.data?.estimates?.[0] || null}
+                            meta={payout.data}
+                            loading={payout.loading}
+                            error={payout.error}
+                          />
                         </>
                       ) : (
                         <>
@@ -1154,7 +1213,7 @@ const ProductDetailsPage = ({ params }) => {
                                 id="mrpPrice"
                                 value={mrpPrice}
                                 onChange={(e) => setMrpPrice(e.target.value)}
-                                className={`mt-1 block w-full pl-1 border ${errors.mrpPrice ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                                className={`mt-1 block w-full pl-1 border ${errors.mrpPrice ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
                                 placeholder="0.00"
                                 min="0"
                                 step="0.01"
@@ -1166,18 +1225,19 @@ const ProductDetailsPage = ({ params }) => {
                           {/* Product Weight - Always show at the end */}
                           <div className="col-span-1">
                             <label htmlFor="productWeight" className="block font-bold text-sm text-gray-700 mb-1">
-                              Product Weight (grams)
+                              Packed weight (grams)
                             </label>
                             <input
                               type="number"
                               id="productWeight"
                               value={productWeight}
                               onChange={(e) => setProductWeight(e.target.value)}
-                              className={`mt-1 block w-full border ${errors.productWeight ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
-                              placeholder="0"
+                              className={`mt-1 block w-full border ${errors.productWeight ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`}
+                              placeholder="e.g. 500"
                               min="0"
-                              step="0.01"
+                              step="1"
                             />
+                            <p className="mt-1 text-xs text-gray-500">Sets the delivery fee: ₹49 up to 500 g, +₹25 per extra 500 g. Each variation shows what you receive under its price.</p>
                             {errors.productWeight && <p className="mt-1 text-sm text-red-600">{errors.productWeight}</p>}
                           </div>
 
@@ -1272,12 +1332,13 @@ const ProductDetailsPage = ({ params }) => {
                                                 type="number"
                                                 value={combination.price}
                                                 onChange={(e) => handleCombinationChange(index, 'price', e.target.value)}
-                                                className={`block w-full border ${errors[`combination_${index}_price`] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
+                                                className={`block w-full border ${errors[`combination_${index}_price`] ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
                                                 placeholder="Enter price"
                                               />
                                               {errors[`combination_${index}_price`] && (
                                                 <p className="mt-1 text-sm text-red-600">{errors[`combination_${index}_price`]}</p>
                                               )}
+                                              <YouReceiveLine estimate={payout.data?.estimates?.[index] || null} />
                                             </div>
                                           </td>
                                           <td className="px-6 py-4 whitespace-nowrap">
@@ -1286,7 +1347,7 @@ const ProductDetailsPage = ({ params }) => {
                                                 type="number"
                                                 value={combination.quantity}
                                                 onChange={(e) => handleCombinationChange(index, 'quantity', e.target.value)}
-                                                className={`block w-full border ${errors[`combination_${index}_quantity`] ? 'border-red-500' : 'border-gray-900'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
+                                                className={`block w-full border ${errors[`combination_${index}_quantity`] ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 text-sm p-2`}
                                                 placeholder="Enter quantity"
                                               />
                                               {errors[`combination_${index}_quantity`] && (
@@ -1298,7 +1359,7 @@ const ProductDetailsPage = ({ params }) => {
                                             <div className="flex flex-col gap-2">
                                               <input
                                                 type="file"
-                                                accept="image/*"
+                                                accept="image/jpeg,image/png,image/webp"
                                                 multiple
                                                 onChange={(e) => handleCombinationImageUpload(index, e)}
                                                 className="hidden"
@@ -1378,7 +1439,7 @@ const ProductDetailsPage = ({ params }) => {
                   <div className="mt-6 flex justify-between">
                     <Link 
                       href={`/store-manage/inventory/${sellerid}/add`}
-                      className="inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-900 text-gray-700 border-gray-900 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                      className="inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-300 text-gray-700 border-gray-300 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
                     >
                       Back
                     </Link>
@@ -1386,7 +1447,7 @@ const ProductDetailsPage = ({ params }) => {
                       type="button"
                       onClick={handleSaveAndNext}
                       disabled={isSubmitting}
-                      className={`inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-900 text-blue-700 border-blue-700 ${isSubmitting ? 'bg-blue-50 cursor-not-allowed' : 'hover:bg-blue-100'} focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500`}
+                      className={`inline-flex items-center px-4 py-2 border text-sm font-medium border-gray-300 text-blue-700 border-blue-700 ${isSubmitting ? 'bg-blue-50 cursor-not-allowed' : 'hover:bg-blue-100'} focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500`}
                     >
                       {isSubmitting ? (
                         <>
@@ -1394,10 +1455,11 @@ const ProductDetailsPage = ({ params }) => {
                           <span>Saving...</span>
                         </>
                       ) : (
-                        'Save'
+                        'Save & publish'
                       )}
                     </button>
                   </div>
+                  <p className="mt-2 text-right text-xs text-gray-500">Listings are checked automatically. Most go live within a minute.</p>
                 </form>
               </div>
             </div>

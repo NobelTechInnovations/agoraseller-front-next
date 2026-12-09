@@ -4,7 +4,7 @@
   }
   
   #nprogress .bar {
-    background: #6800cd;
+    background: #0b503d;
     position: fixed;
     z-index: 9999;
     top: 0;
@@ -19,7 +19,7 @@
     right: 0px;
     width: 100px;
     height: 100%;
-    box-shadow: 0 0 10px #6800cd, 0 0 5px #6800cd;
+    box-shadow: 0 0 10px #0b503d, 0 0 5px #0b503d;
     opacity: 1.0;
     transform: rotate(3deg) translate(0px, -4px);
   }

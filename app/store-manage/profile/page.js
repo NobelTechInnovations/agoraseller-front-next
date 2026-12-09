@@ -1,13 +1,35 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@iconify/react';
 import axiosInstance from '../../utils/axios';
 import { getSession } from 'next-auth/react';
 import Link from 'next/link';
+import DeliveryAreaEditor from '../../components/delivery/DeliveryAreaEditor';
+import { PageLoader } from '../../components/ui/Loader';
+import ConnectedApps from '../../components/partner/ConnectedApps';
 
+const PROFILE_TABS = ['personal', 'password', 'bank', 'business', 'delivery', 'warehouse', 'communication', 'apps'];
+
+// useSearchParams needs a Suspense boundary when the page is prerendered.
 export default function ProfilePage() {
-  const [activeTab, setActiveTab] = useState('personal');
+  return (
+    <Suspense fallback={<PageLoader label="Loading profile…" />}>
+      <ProfileContent />
+    </Suspense>
+  );
+}
+
+function ProfileContent() {
+  const router = useRouter();
+  const tabParam = useSearchParams().get('tab');
+  const [activeTab, setActiveTab] = useState(() => (PROFILE_TABS.includes(tabParam) ? tabParam : 'personal'));
+  // Tab buttons keep ?tab= in the URL, so links (sidebar "Delivery Area") always switch tabs.
+  const selectTab = (tab) => {
+    setActiveTab(tab);
+    router.replace(`/store-manage/profile?tab=${tab}`, { scroll: false });
+  };
   const [loading, setLoading] = useState(true);
   const [ifscLoading, setIfscLoading] = useState(false);
   const [ifscError, setIfscError] = useState('');
@@ -59,21 +81,25 @@ export default function ProfilePage() {
     communication_preferences: {}
   });
   
-  // Profile score simulation - in a real app this would come from API
-  const [profileScore, setProfileScore] = useState({
-    score: 56, // Out of 100
-    last30Days: {
-      orders: 125,
-      returns: 3,
-      cancelations: 2
-    },
-    performance: [
-      { month: 'Jan', score: 76 },
-      { month: 'Feb', score: 80 },
-      { month: 'Mar', score: 82 },
-      { month: 'Apr', score: 85 }
-    ]
-  });
+  // Last 30 days from the seller's own orders (GET /v1/seller/dashboard/performance)
+  const [performance, setPerformance] = useState(null);
+  const [performanceError, setPerformanceError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const session = await getSession();
+        const res = await axiosInstance.get('/v1/seller/dashboard/performance', {
+          headers: { Authorization: `Bearer ${session?.accessToken}` },
+        });
+        if (live) setPerformance(res.data.data);
+      } catch (err) {
+        if (live) setPerformanceError('Could not load your order figures');
+      }
+    })();
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     const fetchProfileData = async () => {
@@ -87,7 +113,6 @@ export default function ProfilePage() {
         });
         
         if (response.data.success) {
-          console.log('Profile data:', response.data.data);
           setProfileData(response.data.data);
         }
       } catch (error) {
@@ -99,6 +124,51 @@ export default function ProfilePage() {
 
     fetchProfileData();
   }, []);
+
+  // Open a tab from the link (?tab=delivery), e.g. from the sidebar.
+  useEffect(() => {
+    if (PROFILE_TABS.includes(tabParam)) setActiveTab(tabParam);
+  }, [tabParam]);
+
+  // ── Same-day delivery area (store location + radius)
+  const [deliveryArea, setDeliveryArea] = useState(null); // { delivery_area, store, limits }
+  const [deliveryAreaLoading, setDeliveryAreaLoading] = useState(false);
+  const [deliveryAreaError, setDeliveryAreaError] = useState('');
+
+  const loadDeliveryArea = useCallback(async () => {
+    setDeliveryAreaLoading(true);
+    setDeliveryAreaError('');
+    try {
+      const session = await getSession();
+      const response = await axiosInstance.get('/v1/seller/accounts/delivery-area', {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      });
+      setDeliveryArea(response.data.data);
+    } catch (error) {
+      setDeliveryAreaError(error.response?.data?.message || 'Could not load your delivery area');
+    } finally {
+      setDeliveryAreaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'delivery' && !deliveryArea && !deliveryAreaLoading && !deliveryAreaError) loadDeliveryArea();
+  }, [activeTab, deliveryArea, deliveryAreaLoading, deliveryAreaError, loadDeliveryArea]);
+
+  const saveDeliveryArea = async (payload) => {
+    const session = await getSession();
+    const response = await axiosInstance.put('/v1/seller/accounts/delivery-area', payload, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    const saved = response.data.data;
+    setDeliveryArea((prev) => ({
+      ...prev,
+      delivery_area: saved.delivery_area,
+      limits: saved.limits,
+      store: prev?.store ? { ...prev.store, latitude: saved.delivery_area.latitude, longitude: saved.delivery_area.longitude } : prev?.store,
+    }));
+    setProfileData((prev) => ({ ...prev, delivery_area: saved.delivery_area }));
+  };
 
   // Function to validate and fetch IFSC code details
   const validateIfscCode = async (ifsc) => {
@@ -346,95 +416,88 @@ export default function ProfilePage() {
     }
   };
 
-  // Helper function to render the profile score
+  // Order health for the last 30 days (real figures; no made-up score)
   const renderProfileStatus = () => {
-    const { score, last30Days, performance } = profileScore;
-    
-    // Determine score color based on value
-    const getScoreColor = (score) => {
-      if (score >= 80) return { bg: 'bg-green-500', text: 'text-green-600', light: 'bg-green-100' };
-      if (score >= 60) return { bg: 'bg-yellow-500', text: 'text-yellow-600', light: 'bg-yellow-100' };
-      return { bg: 'bg-red-500', text: 'text-red-600', light: 'bg-red-100' };
-    };
-    
-    const scoreColor = getScoreColor(score);
+    const p = performance;
+    const rate = p?.fulfilment_rate;
+    const ring = rate == null ? '#d1d5db' : rate >= 90 ? '#16a34a' : rate >= 75 ? '#ca8a04' : '#dc2626';
+    const tone = rate == null ? 'text-gray-500' : rate >= 90 ? 'text-green-600' : rate >= 75 ? 'text-yellow-600' : 'text-red-600';
+    const pct = (v) => (v == null ? '—' : `${v}%`);
 
     return (
       <div className="mb-6 bg-white rounded-lg border border-gray-200 p-4">
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-lg font-semibold text-gray-800">Seller Performance Score</h2>
+          <h2 className="text-lg font-semibold text-gray-800">Order health (last 30 days)</h2>
+          <Link href="/store-manage/orders" className="text-sm text-primary hover:underline">View orders</Link>
         </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Score Display */}
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 flex flex-col items-center justify-center">
-            <div className="relative w-32 h-32 mb-3">
-              <svg className="w-full h-full" viewBox="0 0 36 36">
-                <path
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  fill="none"
-                  stroke="#eee"
-                  strokeWidth="3"
-                />
-                <path
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                  fill="none"
-                  stroke={scoreColor.bg}
-                  strokeWidth="3"
-                  strokeDasharray={`${score}, 100`}
-                  strokeLinecap="round"
-                />
-              </svg>
-              <div className="absolute inset-0 flex items-center justify-center flex-col">
-                <span className={`text-2xl font-bold ${scoreColor.text}`}>{score}</span>
-                <span className="text-xs text-gray-500">out of 100</span>
+
+        {performanceError ? (
+          <p className="text-sm text-red-600">{performanceError}</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 flex flex-col items-center justify-center">
+              <div className="relative w-32 h-32 mb-3">
+                <svg className="w-full h-full" viewBox="0 0 36 36" aria-hidden="true">
+                  <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="#eee" strokeWidth="3" />
+                  {rate != null && (
+                    <path
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                      fill="none"
+                      stroke={ring}
+                      strokeWidth="3"
+                      strokeDasharray={`${rate}, 100`}
+                      strokeLinecap="round"
+                    />
+                  )}
+                </svg>
+                <div className="absolute inset-0 flex items-center justify-center flex-col">
+                  <span className={`text-2xl font-bold ${tone}`}>{p ? pct(rate) : '…'}</span>
+                  <span className="text-xs text-gray-500">fulfilled</span>
+                </div>
+              </div>
+              <p className="text-sm text-gray-600 text-center">
+                {rate == null
+                  ? 'Shows once your orders are delivered, returned or cancelled.'
+                  : 'Share of finished orders that reached the buyer and were kept.'}
+              </p>
+            </div>
+
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+              <h3 className="text-sm font-semibold text-gray-700 mb-3">Last 30 days</h3>
+              <div className="space-y-3">
+                {[
+                  ['Orders received', p ? p.orders : '…'],
+                  ['Delivered', p ? p.delivered : '…'],
+                  ['Still in progress', p ? p.in_progress : '…'],
+                  ['Return rate', p ? pct(p.return_rate) : '…'],
+                  ['Cancellation rate', p ? pct(p.cancellation_rate) : '…'],
+                ].map(([label, value]) => (
+                  <div key={label} className="flex justify-between items-center">
+                    <span className="text-sm text-gray-600">{label}</span>
+                    <span className="text-sm font-medium">{value}</span>
+                  </div>
+                ))}
               </div>
             </div>
-            <p className="text-sm text-gray-600 text-center">Your seller performance score affects your visibility in search results</p>
-          </div>
-          
-          {/* Last 30 Days Stats */}
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <h3 className="text-sm font-semibold text-gray-700 mb-3">Last 30 Days Activity</h3>
-            <div className="space-y-3">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-600">Orders Processed</span>
-                <span className="text-sm font-medium">{last30Days.orders}</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-600">Return Rate</span>
-                <span className="text-sm font-medium">{(last30Days.returns / last30Days.orders * 100).toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-600">Cancellation Rate</span>
-                <span className="text-sm font-medium">{(last30Days.cancelations / last30Days.orders * 100).toFixed(1)}%</span>
-              </div>
+
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+              <h3 className="text-sm font-semibold text-gray-700 mb-3">Keep your store healthy</h3>
+              <ul className="space-y-2 text-sm">
+                {[
+                  'Accept or reject new orders quickly',
+                  'Keep stock up to date so buyers never order what you don’t have',
+                  'Pack same-day orders before the driver arrives',
+                  'Describe and photograph products accurately to avoid returns',
+                ].map((tip) => (
+                  <li key={tip} className="flex items-start">
+                    <Icon icon="solar:check-circle-linear" className="text-green-500 mt-0.5 mr-2 flex-shrink-0" width="16" height="16" />
+                    <span className="text-gray-600">{tip}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
-          
-          {/* Score Factors */}
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <h3 className="text-sm font-semibold text-gray-700 mb-3">How to Improve Your Score</h3>
-            <ul className="space-y-2 text-sm">
-              <li className="flex items-start">
-                <Icon icon="solar:check-circle-linear" className="text-green-500 mt-0.5 mr-2" width="16" height="16" />
-                <span className="text-gray-600">Maintain low return rate</span>
-              </li>
-              <li className="flex items-start">
-                <Icon icon="solar:check-circle-linear" className="text-green-500 mt-0.5 mr-2" width="16" height="16" />
-                <span className="text-gray-600">Ship orders on time</span>
-              </li>
-              <li className="flex items-start">
-                <Icon icon="solar:check-circle-linear" className="text-green-500 mt-0.5 mr-2" width="16" height="16" />
-                <span className="text-gray-600">Address customer issues quickly</span>
-              </li>
-              <li className="flex items-start">
-                <Icon icon="solar:check-circle-linear" className="text-green-500 mt-0.5 mr-2" width="16" height="16" />
-                <span className="text-gray-600">Accurate product descriptions</span>
-              </li>
-            </ul>
-          </div>
-        </div>
+        )}
       </div>
     );
   };
@@ -442,7 +505,7 @@ export default function ProfilePage() {
   return (
     <div className="p-4 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex justify-between items-center mb-4 border border-gray-300 bg-white shadow rounded-lg px-4 py-3">
+      <div className="flex justify-between items-center mb-4 border border-gray-300 bg-white shadow-sm rounded-lg px-4 py-3">
         <div className="flex items-center w-full justify-between">
             <div className="flex items-center">
                 <Icon icon="solar:user-circle-linear" className="text-blue-600 mr-2" width="32" height="32" />
@@ -463,39 +526,54 @@ export default function ProfilePage() {
           <div className="flex text-sm overflow-x-auto">
             <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'personal' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('personal')}
+              onClick={() => selectTab('personal')}
             >
               Personal Details
             </button>
             {/* <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'password' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('password')}
+              onClick={() => selectTab('password')}
             >
               Change Password
             </button> */}
             <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'bank' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('bank')}
+              onClick={() => selectTab('bank')}
             >
               Bank Details
             </button>
             <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'business' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('business')}
+              onClick={() => selectTab('business')}
             >
               Business Details
             </button>
             <button 
+              className={`py-3 px-6 border-b-2 whitespace-nowrap ${activeTab === 'delivery' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+              onClick={() => selectTab('delivery')}
+            >
+              Delivery Area
+              {profileData.delivery_area === null && !loading && (
+                <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-500 align-middle" title="Not set up" />
+              )}
+            </button>
+            <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'warehouse' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('warehouse')}
+              onClick={() => selectTab('warehouse')}
             >
               Warehouse Address
             </button>
             <button 
               className={`py-3 px-6 border-b-2 ${activeTab === 'communication' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-              onClick={() => setActiveTab('communication')}
+              onClick={() => selectTab('communication')}
             >
               Communication
+            </button>
+            <button 
+              className={`py-3 px-6 border-b-2 whitespace-nowrap ${activeTab === 'apps' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+              onClick={() => selectTab('apps')}
+            >
+              Connected apps
             </button>
           </div>
         </div>
@@ -503,11 +581,34 @@ export default function ProfilePage() {
         {/* Tab Content */}
         <div className="p-6">
           {loading ? (
-            <div className="flex justify-center items-center py-12">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-            </div>
+            <PageLoader label="Loading your profile…" />
           ) : (
             <>
+              {activeTab === 'apps' && <ConnectedApps />}
+              {activeTab === 'delivery' && (
+                <div>
+                  <div className="mb-4">
+                    <h3 className="text-lg font-medium text-gray-900">Same-day Delivery Area</h3>
+                    <p className="text-sm text-gray-500">Where your store delivers the same day. Move the pin to your shop and pick how far local drivers go.</p>
+                  </div>
+                  {deliveryAreaLoading && !deliveryArea ? (
+                    <PageLoader label="Loading your delivery area…" />
+                  ) : deliveryAreaError ? (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                      {deliveryAreaError}
+                      <button onClick={loadDeliveryArea} className="ml-3 font-medium underline">Try again</button>
+                    </div>
+                  ) : deliveryArea ? (
+                    <DeliveryAreaEditor
+                      area={deliveryArea.delivery_area}
+                      store={deliveryArea.store}
+                      limits={deliveryArea.limits}
+                      onSave={saveDeliveryArea}
+                    />
+                  ) : null}
+                </div>
+              )}
+
               {activeTab === 'personal' && (
                 <div>
                   <div className="flex justify-between items-center mb-4">
@@ -942,7 +1043,7 @@ export default function ProfilePage() {
                           <div>
                             <h4 className="text-sm font-medium text-yellow-800 mb-1">Business Details Can&apos;t Be Changed</h4>
                             <p className="text-sm text-yellow-700">
-                              To update your business details, please contact our support team by raising a ticket or sending an email to support@sellerhub.geniezy.com
+                              To update your business details, raise a ticket with Oykloom seller support from <Link href="/store-manage/support/ticket" className="underline font-medium">Support</Link>. Your store location and delivery radius can be changed under <button type="button" onClick={() => selectTab('delivery')} className="underline font-medium !p-0">Delivery Area</button>.
                             </p>
                           </div>
                         </div>
@@ -953,9 +1054,9 @@ export default function ProfilePage() {
                       <Icon icon="solar:buildings-2-linear" className="mx-auto text-gray-400 mb-3" width="48" height="48" />
                       <h4 className="text-lg font-medium text-gray-900 mb-2">No Business Details Added</h4>
                       <p className="text-gray-600 mb-4">Add your business information to complete your profile</p>
-                      <button className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                      <Link href="/store-manage/support/ticket" className="inline-block px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
                         Contact Support
-                      </button>
+                      </Link>
                     </div>
                   )}
                 </div>
@@ -990,7 +1091,9 @@ export default function ProfilePage() {
                       <div>
                         <h4 className="text-md font-medium mb-1">Main Business Address</h4>
                         <p className="text-sm text-gray-600">{profileData.business_details?.business_address ?? ''}</p>
-                        <p className="text-sm text-gray-600">Jaipur, Rajasthan {profileData.business_details?.pincode || ''}</p>
+                        {profileData.business_details?.pincode && (
+                          <p className="text-sm text-gray-600">PIN {profileData.business_details.pincode}</p>
+                        )}
                       </div>
                       <div className="flex flex-col space-y-2">
                         <span className="bg-green-100 text-green-800 text-xs px-2 py-1 rounded-full text-center">Primary</span>

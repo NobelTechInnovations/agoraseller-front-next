@@ -6,6 +6,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { completeBusinessProfile } from "../../services/api";
 import OnboardingSteps from "../../components/OnboardingSteps";
+import Logo from '../../components/brand/Logo';
 
 export default function BusinessDetailsPage() {
   const router = useRouter();
@@ -169,7 +170,8 @@ export default function BusinessDetailsPage() {
         <div className="max-w-2xl mx-auto">
           {/* Header */}
           <div className="mb-6">
-            <h1 className="text-2xl font-bold text-[#6800cd]">SellOnGeniezy</h1>
+            <h1 className="sr-only">Sell on Oykloom</h1>
+            <Logo className="h-9 w-auto" label="Seller" />
           </div>
 
           {/* Progress Steps */}
@@ -197,7 +199,7 @@ export default function BusinessDetailsPage() {
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
                   placeholder="Enter your business name"
-                  className={`w-full p-2 border ${errors.businessName ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent text-sm`}
+                  className={`w-full p-2 border ${errors.businessName ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
                 />
                 {errors.businessName && <p className="mt-1 text-xs text-red-600">{errors.businessName}</p>}
               </div>
@@ -213,7 +215,7 @@ export default function BusinessDetailsPage() {
                       type="button"
                       onClick={handleGetLocation}
                       disabled={isLoadingLocation}
-                      className="px-3 py-1.5 bg-[#6800cd] text-white text-xs rounded-md hover:bg-[#5400a3] disabled:opacity-50 flex items-center gap-1"
+                      className="px-3 py-1.5 bg-primary text-white text-xs rounded-md hover:bg-primary-dark disabled:opacity-50 flex items-center gap-1"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
@@ -228,7 +230,7 @@ export default function BusinessDetailsPage() {
                     onChange={(e) => setBusinessAddress(e.target.value)}
                     placeholder="Enter your business address"
                     rows="3"
-                    className={`w-full p-2 border ${errors.businessAddress ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent text-sm`}
+                    className={`w-full p-2 border ${errors.businessAddress ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
                   />
                 </div>
                 {errors.businessAddress && <p className="mt-1 text-xs text-red-600">{errors.businessAddress}</p>}
@@ -246,7 +248,7 @@ export default function BusinessDetailsPage() {
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value)}
                   placeholder="Enter your 6-digit pincode"
-                  className={`w-full p-2 border ${errors.pincode ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent text-sm`}
+                  className={`w-full p-2 border ${errors.pincode ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
                   maxLength="6"
                 />
                 {errors.pincode && <p className="mt-1 text-xs text-red-600">{errors.pincode}</p>}
@@ -263,7 +265,7 @@ export default function BusinessDetailsPage() {
                       id="pan"
                       type="radio"
                       name="document-type"
-                      className="w-3.5 h-3.5 text-[#6800cd] border-gray-300 focus:ring-[#6800cd]"
+                      className="w-3.5 h-3.5 text-primary border-gray-300 focus:ring-primary"
                       checked={documentType === "pan"}
                       onChange={() => {
                         setDocumentType("pan");
@@ -279,7 +281,7 @@ export default function BusinessDetailsPage() {
                       id="gst"
                       type="radio"
                       name="document-type"
-                      className="w-3.5 h-3.5 text-[#6800cd] border-gray-300 focus:ring-[#6800cd]"
+                      className="w-3.5 h-3.5 text-primary border-gray-300 focus:ring-primary"
                       checked={documentType === "gst"}
                       onChange={() => {
                         setDocumentType("gst");
@@ -304,7 +306,7 @@ export default function BusinessDetailsPage() {
                   value={documentNumber}
                   onChange={(e) => setDocumentNumber(e.target.value.toUpperCase())}
                   placeholder={documentType === "pan" ? "Enter 10-character PAN" : "Enter 15-character GST number"}
-                  className={`w-full p-2 border ${errors.documentNumber ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-[#6800cd] focus:border-transparent text-sm`}
+                  className={`w-full p-2 border ${errors.documentNumber ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
                   maxLength={documentType === "pan" ? 10 : 15}
                 />
                 {errors.documentNumber && <p className="mt-1 text-xs text-red-600">{errors.documentNumber}</p>}
@@ -317,7 +319,7 @@ export default function BusinessDetailsPage() {
                 Back
               </Link>
               <button 
-                className="px-4 py-2 bg-[#6800cd] hover:bg-[#5400a3] text-white rounded-md text-sm"
+                className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-md text-sm"
                 onClick={handleContinue}
                 disabled={isLoading}
               >
@@ -329,7 +331,7 @@ export default function BusinessDetailsPage() {
       </div>
 
       {/* Right Section - Info */}
-      <div className="hidden md:block md:w-2/5 bg-[#f5eeff]">
+      <div className="hidden md:block md:w-2/5 bg-primary-light">
         <div className="h-full flex flex-col justify-center items-center p-6">
           <div className="max-w-md">
             <h2 className="text-lg font-semibold text-gray-800 mb-4">Business Verification</h2>
@@ -337,7 +339,7 @@ export default function BusinessDetailsPage() {
             <div className="space-y-4">
               <div className="bg-white rounded-lg p-3 shadow-sm">
                 <h3 className="text-sm font-medium text-gray-800 mb-2">Why we need your business details</h3>
-                <p className="text-xs text-gray-600 mb-2">Your business information helps us verify your identity and provide a secure selling environment on Geniezy Market.</p>
+                <p className="text-xs text-gray-600 mb-2">Your business information helps us verify your identity and provide a secure selling environment on Oykloom.</p>
                 <ul className="space-y-1 text-xs text-gray-600 list-disc list-inside">
                   <li>All information is securely stored</li>
                   <li>Verification is usually completed within 24 hours</li>
