@@ -68,7 +68,7 @@ export default function FeesPage() {
       <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">Fees and payouts</h1>
-          <p className="mt-2 text-gray-600">What Oykloom takes from each sale, the charges for late shipping and cancellations, and what reaches your bank.</p>
+          <p className="mt-2 text-gray-600">What Oykloom takes from each sale, the charges for late shipping and cancellations, and what reaches your bank. Buyers pay for delivery; you never do.</p>
         </div>
 
         {loadError && <p role="alert" className="mb-6 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>}
@@ -91,10 +91,13 @@ export default function FeesPage() {
                   )}
                 </Rule>
                 <Rule label="Platform fee">{inr(s.platform_fee_per_unit)} for each unit sold.</Rule>
-                <Rule label="Oykloom delivery">
-                  {inr(d.baseFee)} per order up to {d.baseWeightG} g, then {inr(d.stepFee)} for each extra {d.stepWeightG} g (by the packed weight you enter on the product).
+                <Rule label="GST on these fees">
+                  {pct(s.gst_rate)} on the commission and platform fee. Oykloom is GST-registered in {s.gst_state?.name || "Delhi"}: if your business is in {s.gst_state?.name || "Delhi"} it is CGST + SGST, otherwise IGST. Oykloom&apos;s invoice shows the split so you can claim the input credit.
                 </Rule>
-                <Rule label="GST">{pct(s.gst_rate)} on each of the fees above.</Rule>
+                <Rule label="GST on your sales">Yours to charge and file on the GST portal. Oykloom does not deduct it from your payout.</Rule>
+                <Rule label="Delivery">
+                  Paid by the buyer, never taken from your sale: {inr(s.same_day_delivery_fee)} for same-day delivery from your store, or for standard delivery {inr(d.baseFee)} up to {d.baseWeightG} g, then {inr(d.stepFee)} for each extra {d.stepWeightG} g (by the packed weight you enter on the product).
+                </Rule>
               </dl>
               <p className="mt-4 bg-blue-50 p-3 rounded text-sm text-gray-700">
                 Fees are fixed when the order is placed, so a later change to this schedule never touches an order you already have.
@@ -158,14 +161,14 @@ export default function FeesPage() {
                 </Rule>
                 <Rule label="Your decision">Approve or reject each request under Orders → Returns. Rejecting needs a reason the buyer can see.</Rule>
                 <Rule label="Money">
-                  If the returned item was already paid out, that amount is taken back from your next payout; the commission and platform fee on it (with their GST) come back to you, the delivery fee does not. A return pickup fee of {inr(s.return_pickup_fee)} applies to each returned item.
+                  If the returned item was already paid out, that amount is taken back from your next payout, and the commission and platform fee on it (with their GST) come back to you. A return pickup fee of {inr(s.return_pickup_fee)} + GST applies to each returned item.
                 </Rule>
                 <Rule label="Buyer refund">Started once the item is back with you; it reaches the buyer within {s.refund_days} days.</Rule>
               </dl>
             </Card>
 
             <Card icon={FaWallet} title="Payouts">
-              <p className="text-gray-700">Your payout is worked out automatically every day from delivered orders: sales, minus the fees above, minus any late or cancellation charges and sponsored-listing costs. Each payout lists every deduction under Payments in your seller panel.</p>
+              <p className="text-gray-700">A sale is paid {s.payout_hold_days ?? 15} days after it is delivered, so returns can come in first. Payouts are worked out automatically every day: sales, minus the fees above, minus any late or cancellation charges and sponsored-listing costs (each with GST). Each payout lists every deduction under Payments in your seller panel.</p>
             </Card>
           </>
         )}

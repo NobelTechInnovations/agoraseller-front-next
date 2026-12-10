@@ -70,6 +70,19 @@ export default function PaymentsPage() {
         </div>
       </div>
 
+      {data?.payout_hold && (
+        <div role="status" className="mb-4 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <Icon icon="solar:pause-circle-linear" width="20" height="20" className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Your payouts are on hold</p>
+            <p>
+              {(data.payout_hold.reason || 'Oykloom is checking your account').replace(/[.!?\s]*$/, '.')} Your sales keep counting and are paid once the hold is lifted.
+              {' '}Questions? Contact seller support.
+            </p>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="mb-4 flex items-center justify-between rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           <span>{error}</span>
@@ -121,7 +134,7 @@ export default function PaymentsPage() {
                 <span>Next payment: {inr(data.next_payment.amount)}</span>
                 <span className="mx-2">•</span>
                 <span className="text-gray-500 mr-2">Due on {fmtDate(data.next_payment.date, 'dd MMM')}</span>
-                <PayoutBadge status={data.next_payment.status} />
+                <PayoutBadge status={data.payout_hold ? 'on_hold' : data.next_payment.status} />
               </>
             ) : <span>No payout scheduled</span>}
             <Icon icon="solar:alt-arrow-right-linear" className="mx-2" width="16" height="16" />

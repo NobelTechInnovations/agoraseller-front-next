@@ -216,33 +216,65 @@ const AddProduct = () => {
     setUploadError(null);
   };
 
-  // AI writes the title, description and search text from what the seller typed.
-  const writeWithAi = async () => {
+  // "Fill with AI": the category from the photos and name (unless the seller chose one),
+  // then the title, description and search text. The details step fills the product details.
+  const [aiStep, setAiStep] = useState(null); // 'category' | 'writing'
+  const [aiChoices, setAiChoices] = useState([]); // categories the AI thought fit, best first
+
+  // Opens the category list at the category's parent, with the category selected.
+  const showCategory = async (cat) => {
+    const parents = cat.path.slice(0, -1);
+    setCategoryPath(['All categories', ...parents.map((p) => p.name)]);
+    setCategoryPathIds(parents.map((p) => p.id));
+    setSelectedCategory({ _id: cat.id, name: cat.name, hasChildren: false });
+    if (parents.length) await fetchChildCategories(parents[parents.length - 1].id);
+    else await fetchMasterCategories();
+  };
+
+  const fillWithAi = async () => {
     setAiNote(null);
-    if (!title.trim() && !description.trim()) {
-      setAiNote({ tone: 'error', text: 'Type the product name or a few words about it first.' });
+    const images = uploadedImages.map((img) => img.storedUrl).filter(Boolean);
+    if (!title.trim() && !description.trim() && !images.length) {
+      setAiNote({ tone: 'error', text: 'Add a photo or type the product name first.' });
       return;
     }
     setAiBusy(true);
+    const before = { title, description, metaTitle, metaDescription, keywords, picked: false };
+    let categoryId = selectedCategory?._id || null;
+    let categoryNote = '';
     try {
-      const s = await productApi.aiWrite({
-        title,
-        description,
-        html_description: htmlDescription,
-        category_id: selectedCategory?._id,
-      });
-      setAiUndo({ title, description, metaTitle, metaDescription, keywords });
+      if (!categoryId) {
+        setAiStep('category');
+        try {
+          const found = await productApi.aiCategory({ title, description, images });
+          setAiChoices([found.category, ...(found.others || [])].filter(Boolean));
+          if (found.category) {
+            categoryId = found.category.id;
+            before.picked = true;
+            await showCategory(found.category);
+            categoryNote = ` Category: ${found.category.path.map((c) => c.name).join(' › ')}.`;
+          } else {
+            categoryNote = ' No category fitted, so choose it below.';
+          }
+        } catch (err) {
+          categoryNote = ` ${apiError(err, 'The AI couldn’t choose a category, so choose it below.')}`;
+        }
+      }
+      setAiStep('writing');
+      const s = await productApi.aiWrite({ title, description, html_description: htmlDescription, category_id: categoryId, images });
+      setAiUndo(before);
       if (s.title) setTitle(s.title);
       if (s.description) setDescription(s.description);
       if (s.meta_title) setMetaTitle(s.meta_title);
       if (s.meta_description) setMetaDescription(s.meta_description);
       if (s.keywords?.length) setKeywords(keywordsText(s.keywords));
-      setAiAttrs({ categoryId: selectedCategory?._id || null, attributes: s.attributes || [] });
-      setAiNote({ tone: 'ok', text: 'AI wrote the title, description and search text. Check them, then continue. The next step fills the product details too.' });
+      setAiAttrs({ categoryId, attributes: s.attributes || [] });
+      setAiNote({ tone: 'ok', text: `AI ${s.photos_used ? 'looked at your photo and ' : ''}wrote the title, description and search text.${categoryNote} Check everything, then continue: the next step fills the product details.` });
     } catch (err) {
-      setAiNote({ tone: 'error', text: apiError(err, 'The AI couldn’t write that just now. Try again in a moment.') });
+      setAiNote({ tone: 'error', text: `${apiError(err, 'The AI couldn’t write that just now. Try again in a moment.')}${categoryNote}` });
     } finally {
       setAiBusy(false);
+      setAiStep(null);
     }
   };
   const undoAi = () => {
@@ -252,10 +284,18 @@ const AddProduct = () => {
     setMetaTitle(aiUndo.metaTitle);
     setMetaDescription(aiUndo.metaDescription);
     setKeywords(aiUndo.keywords);
+    if (aiUndo.picked) {
+      setSelectedCategory(null);
+      setCategoryPath(['All categories']);
+      setCategoryPathIds([]);
+      setAiChoices([]);
+      fetchMasterCategories();
+    }
     setAiUndo(null);
     setAiAttrs(null);
     setAiNote(null);
   };
+  const otherChoices = aiChoices.filter((c) => c.id !== selectedCategory?._id);
 
   const handleSaveAndNext = async () => {
     if (!selectedCategory) {
@@ -342,15 +382,38 @@ const AddProduct = () => {
                     <div className="col-span-2 border border-gray-300 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-gray-700">
-                          Type the product name or a few words about it. AI writes the title, description and search text, and fills the product details on the next step. You can change everything.
+                          Add a photo and type the product name. AI chooses the category, writes the title, description and search text, and fills the product details on the next step. You can change everything.
                         </p>
-                        <AiWriteButton onClick={writeWithAi} busy={aiBusy} disabled={isSubmitting} />
+                        <AiWriteButton
+                          onClick={fillWithAi}
+                          busy={aiBusy}
+                          disabled={isSubmitting || isUploading}
+                          label="Fill with AI"
+                          busyLabel={aiStep === 'category' ? 'Finding the category…' : 'Writing…'}
+                          title="Chooses the category and writes the listing from your photo and product name. You can change anything before saving."
+                        />
                       </div>
                       {aiNote && (
                         <p role={aiNote.tone === 'error' ? 'alert' : 'status'} className={`mt-3 text-sm ${aiNote.tone === 'error' ? 'text-red-600' : 'text-green-700'}`}>
                           {aiNote.text}
                           {aiNote.tone === 'ok' && aiUndo && <> <button type="button" className="font-medium underline" onClick={undoAi}>Undo</button></>}
                         </p>
+                      )}
+                      {otherChoices.length > 0 && !aiBusy && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                          <span className="text-gray-600">Other categories that could fit:</span>
+                          {otherChoices.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => showCategory(c)}
+                              disabled={isLoadingCategories}
+                              className="border border-gray-300 bg-white !px-2 !py-0.5 text-xs text-gray-800 hover:bg-gray-50 disabled:opacity-60"
+                            >
+                              {c.path.map((p) => p.name).join(' › ')}
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )}

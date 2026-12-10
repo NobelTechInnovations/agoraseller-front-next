@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import Sidebar from './sidebar';
 import Link from 'next/link';
 import { signOut, useSession, getSession } from 'next-auth/react';
@@ -262,7 +262,10 @@ export default function DashboardLayout({ children }) {
         <div className="pt-16 flex">
           {/* Sidebar */}
           <div className={`fixed inset-y-0 left-0 transform ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} transition-transform duration-300 ease-in-out z-20 pt-16`}>
-            <Sidebar />
+            {/* The sidebar reads ?tab= (profile tabs), so it needs a Suspense boundary. */}
+            <Suspense fallback={<div className="w-24 h-[calc(100vh-64px)] bg-white border-r border-gray-200" />}>
+              <Sidebar />
+            </Suspense>
           </div>
           
           {/* Main Content */}

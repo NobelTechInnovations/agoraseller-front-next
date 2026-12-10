@@ -63,6 +63,11 @@ export const productApi = {
     const res = await axiosInstance.post(`${BASE}/ai/write`, body, { headers: await headers(), timeout: 90000 });
     return res.data.data.suggestion;
   },
+  /** The category for a new product from its photos and name: { category, others, photos_used }. */
+  async aiCategory(body) {
+    const res = await axiosInstance.post(`${BASE}/ai/category`, body, { headers: await headers(), timeout: 60000 });
+    return res.data.data;
+  },
 };
 
 export default productApi;

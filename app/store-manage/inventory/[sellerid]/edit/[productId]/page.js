@@ -322,6 +322,7 @@ export default function EditProductPage({ params }) {
         brand: form.brand,
         category_id: details.category_id?._id || base.category?._id,
         attributes: Object.entries(form.attrs).map(([name, value]) => ({ name, value })),
+        images: form.photos,
       });
       const attrs = { ...form.attrs };
       let filled = 0;
@@ -809,7 +810,7 @@ export default function EditProductPage({ params }) {
                     <label htmlFor="weight" className="mb-1 block text-sm font-bold text-gray-700">Packed weight (grams)</label>
                     <input id="weight" type="number" min="0" step="1" inputMode="decimal" className={inputCls(errors.weight)} value={form.weight}
                       onChange={(e) => { set({ weight: e.target.value }); clearError('weight'); }} placeholder="e.g. 500" />
-                    {errors.weight ? <Err>{errors.weight}</Err> : <p className="mt-1 text-xs text-gray-500">₹49 up to 500 g, +₹25 per extra 500 g.</p>}
+                    {errors.weight ? <Err>{errors.weight}</Err> : <p className="mt-1 text-xs text-gray-500">Sets what the buyer pays for standard delivery: ₹49 up to 500 g, +₹25 per extra 500 g.</p>}
                   </div>
                   {!form.hasVariations && (
                     <PayoutBreakdown

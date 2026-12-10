@@ -5,7 +5,8 @@ import { signOut } from 'next-auth/react';
  * 30 days. When the API says the token is no longer good, end the panel
  * session and send the seller to sign in again, then back to this page.
  */
-const LOGIN_GONE = new Set(['TOKEN_EXPIRED', 'TOKEN_INVALID', 'TOKEN_MALFORMED', 'INVALID_TOKEN']);
+// USER_NOT_FOUND: the account behind the token no longer exists, so signing in again is the only way on.
+const LOGIN_GONE = new Set(['TOKEN_EXPIRED', 'TOKEN_INVALID', 'TOKEN_MALFORMED', 'INVALID_TOKEN', 'USER_NOT_FOUND']);
 
 export function isLoginGone(err) {
   return err?.response?.status === 401 && LOGIN_GONE.has(err?.response?.data?.error);

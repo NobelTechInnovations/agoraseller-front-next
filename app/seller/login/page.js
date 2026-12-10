@@ -9,6 +9,13 @@ import CryptoJS from "crypto-js";
 import { useSession, signIn, getSession } from "next-auth/react";
 import Logo from '../../components/brand/Logo';
 import { safeBackPath } from '../../utils/sessionExpiry';
+import { SELLER_TERMS_URL, PRIVACY_URL } from '../../utils/shopLinks';
+
+// A policy page on the shop's site, in a new tab; plain text when the shop URL isn't configured.
+function PolicyLink({ href, children }) {
+  if (!href) return <span className="font-medium text-gray-700">{children}</span>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline underline-offset-2 hover:opacity-80">{children}</a>;
+}
 
 export default function Home() {
   const router = useRouter();
@@ -210,9 +217,9 @@ export default function Home() {
 
             <p className="text-xs text-center text-gray-600">
               By clicking you agree to our{" "}
-              <span className="font-medium text-gray-700">Terms & Conditions</span>
+              <PolicyLink href={SELLER_TERMS_URL}>Seller terms</PolicyLink>
               {" "}and{" "}
-              <span className="font-medium text-gray-700">Privacy Policy</span>
+              <PolicyLink href={PRIVACY_URL}>Privacy policy</PolicyLink>
             </p>
           </div>
         </div>

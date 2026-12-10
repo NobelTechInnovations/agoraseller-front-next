@@ -477,6 +477,7 @@ const ProductDetailsPage = ({ params }) => {
         brand,
         category_id: product.category_id?._id || product.category?._id,
         attributes: Object.entries(attributeValues).map(([name, value]) => ({ name, value })),
+        images: [product.thumbnail_image, ...(product.gallery_images || [])].filter(Boolean),
       });
       showFilled(applyAiAttributes(s.attributes));
     } catch (err) {
@@ -488,7 +489,7 @@ const ProductDetailsPage = ({ params }) => {
 
   const showFilled = (filled) => {
     setAiNote(filled
-      ? { tone: 'ok', text: `AI filled ${filled} detail${filled === 1 ? '' : 's'} from your title and description. Check them, then add the price and stock.` }
+      ? { tone: 'ok', text: `AI filled ${filled} detail${filled === 1 ? '' : 's'} from your photo, title and description. Check them, then add the price and stock.` }
       : { tone: 'ok', text: 'AI found nothing more to fill. Fill the remaining details yourself.' });
   };
 
@@ -1188,7 +1189,7 @@ const ProductDetailsPage = ({ params }) => {
                               min="0"
                               step="1"
                             />
-                            <p className="mt-1 text-xs text-gray-500">Sets the delivery fee: ₹49 up to 500 g, +₹25 per extra 500 g.</p>
+                            <p className="mt-1 text-xs text-gray-500">Sets what the buyer pays for standard delivery: ₹49 up to 500 g, +₹25 per extra 500 g.</p>
                             {errors.productWeight && <p className="mt-1 text-sm text-red-600">{errors.productWeight}</p>}
                           </div>
 
@@ -1237,7 +1238,7 @@ const ProductDetailsPage = ({ params }) => {
                               min="0"
                               step="1"
                             />
-                            <p className="mt-1 text-xs text-gray-500">Sets the delivery fee: ₹49 up to 500 g, +₹25 per extra 500 g. Each variation shows what you receive under its price.</p>
+                            <p className="mt-1 text-xs text-gray-500">Sets what the buyer pays for standard delivery: ₹49 up to 500 g, +₹25 per extra 500 g. Each variation shows what you receive under its price.</p>
                             {errors.productWeight && <p className="mt-1 text-sm text-red-600">{errors.productWeight}</p>}
                           </div>
 

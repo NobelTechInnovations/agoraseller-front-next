@@ -24,6 +24,7 @@ export const PAYOUT_STATUS = {
   processing: { label: 'Processing', tone: 'bg-info-100 text-info-800' },
   failed: { label: 'Failed', tone: 'bg-red-100 text-red-800' },
   completed: { label: 'Paid', tone: 'bg-green-100 text-green-800' },
+  on_hold: { label: 'On hold', tone: 'bg-amber-100 text-amber-900' },
 };
 
 export function PayoutBadge({ status }) {
@@ -93,12 +94,15 @@ function PayoutDetails({ details }) {
           ['Order amount', details.order_amount],
           ['Commission', -details.commission],
           ['Platform fee', -details.platform_fees],
-          ['Delivery fee', -details.delivery_fees],
+          // Older payouts only: since 9 Dec 2026 the buyer pays delivery.
+          ...(details.delivery_fees ? [['Delivery fee (older orders)', -details.delivery_fees]] : []),
           ['GST on fees', -details.gst_on_fees],
           ['Late / cancel charges', -details.charges],
           ['Shipping', details.shipping_charges],
           ['Return pickup', -details.return_shipping_charges],
+          ...(details.return_fee_gst ? [['GST on return pickup', -details.return_fee_gst]] : []),
           ['Ads cost', -details.ads_cost],
+          ...(details.ads_gst ? [['GST on ads', -details.ads_gst]] : []),
           ['Referral earnings', details.referral_earnings],
           ['Net amount', details.net_amount],
         ].map(([label, value]) => (
@@ -108,6 +112,16 @@ function PayoutDetails({ details }) {
           </div>
         ))}
       </div>
+      {details.gst?.total > 0 && (
+        <p className="mb-2 text-xs text-gray-600">
+          GST on Oykloom&apos;s fees in this payout: {details.gst.igst > 0 ? `IGST ${inr(details.gst.igst)}` : ''}
+          {details.gst.igst > 0 && details.gst.cgst > 0 ? ' · ' : ''}
+          {details.gst.cgst > 0 ? `CGST ${inr(details.gst.cgst)} + SGST ${inr(details.gst.sgst)}` : ''} (total {inr(details.gst.total)}). Claim it as input credit.
+        </p>
+      )}
+      {details.hold_days != null && (
+        <p className="mb-2 text-xs text-gray-500">Sales in this payout were delivered at least {details.hold_days} days before it was made.</p>
+      )}
       {details.description && <p className="mb-4 text-xs text-gray-500">{details.description}</p>}
 
       <h5 className="text-sm font-medium text-gray-700 mt-4 mb-2">Orders in this payout ({lines.length})</h5>

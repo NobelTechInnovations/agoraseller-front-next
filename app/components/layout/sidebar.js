@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { HiHome } from 'react-icons/hi';
@@ -10,133 +10,110 @@ import { IoStatsChart } from 'react-icons/io5';
 import { RiAdvertisementLine } from 'react-icons/ri';
 import { FaHandshake } from 'react-icons/fa';
 
+/*
+ * Exactly one menu item is selected: the one that owns the page.
+ * Before, "Welcome" (/store-manage) matched every page as a prefix and
+ * "Inventory" matched the listing and add-product pages too.
+ */
+const PREFIXES = [
+  ['orders', '/store-manage/orders'],
+  ['insights', '/store-manage/analytics'],
+  ['payments', '/store-manage/payments'],
+  ['returns', '/store-manage/returns'],
+  ['ads', '/store-manage/advertisement'],
+  ['partner', '/store-manage/support'],
+];
+
+export function activeMenu(pathname, tab) {
+  const p = String(pathname || '').replace(/\/+$/, '') || '/';
+  if (p === '/store-manage') return { item: 'welcome', sub: null };
+  if (p === '/store-manage/profile' || p.startsWith('/store-manage/profile/')) {
+    if (tab === 'delivery') return { item: 'delivery', sub: null };
+    if (tab === 'warehouse') return { item: 'partner', sub: 'warehouse' };
+    return { item: null, sub: null };
+  }
+  if (p === '/store-manage/inventory/listing' || p.startsWith('/store-manage/inventory/listing/')) return { item: 'listings', sub: 'all' };
+  if (/^\/store-manage\/inventory\/[^/]+\/(add|edit)(\/|$)/.test(p)) return { item: 'listings', sub: /\/add(\/|$)/.test(p) ? 'add' : null };
+  if (p === '/store-manage/inventory' || p.startsWith('/store-manage/inventory/')) return { item: 'inventory', sub: null };
+  for (const [item, prefix] of PREFIXES) {
+    if (p === prefix || p.startsWith(`${prefix}/`)) return { item, sub: item === 'partner' ? 'support' : null };
+  }
+  return { item: null, sub: null };
+}
+
 const Sidebar = () => {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { data: session } = useSession();
   const [hoveredMenu, setHoveredMenu] = useState(null);
+  const active = activeMenu(pathname, searchParams?.get('tab'));
 
   const navigationLinks = [
-    { 
-      name: 'Welcome',
-      href: '/store-manage',
-      icon: HiHome
-    },
+    { key: 'welcome', name: 'Welcome', href: '/store-manage', icon: HiHome },
     {
+      key: 'listings',
       name: 'Listings',
       href: '/store-manage/inventory/listing',
       icon: BsListTask,
       subMenu: [
-        {
-          name: 'All Listings',
-          href: '/store-manage/inventory/listing',
-          icon: BsListTask
-        },
-        {
-          name: 'Add Product',
-          href: addProductHref(session),
-          icon: BsPlusCircle
-        }
-      ]
+        { key: 'all', name: 'All Listings', href: '/store-manage/inventory/listing' },
+        { key: 'add', name: 'Add Product', href: addProductHref(session), icon: BsPlusCircle },
+      ],
     },
+    { key: 'inventory', name: 'Inventory', href: '/store-manage/inventory', icon: MdInventory2 },
+    { key: 'orders', name: 'Orders', href: '/store-manage/orders', icon: BsBox },
+    // Same-day delivery circle around the store (profile → Delivery Area tab)
+    { key: 'delivery', name: 'Delivery Area', href: '/store-manage/profile?tab=delivery', icon: MdMyLocation },
+    { key: 'insights', name: 'Insights', href: '/store-manage/analytics', icon: MdInsights },
+    { key: 'payments', name: 'Payments', href: '/store-manage/payments', icon: MdPayments },
+    { key: 'returns', name: 'Return Ratio', href: '/store-manage/returns', icon: IoStatsChart },
+    { key: 'ads', name: 'Advertising', href: '/store-manage/advertisement', icon: RiAdvertisementLine },
     {
-      name: 'Inventory',
-      href: '/store-manage/inventory',
-      icon: MdInventory2
-    },
-    {
-      name: 'Orders',
-      href: '/store-manage/orders',
-      icon: BsBox
-    },
-    {
-      // Same-day delivery circle around the store (profile → Delivery Area tab)
-      name: 'Delivery Area',
-      href: '/store-manage/profile?tab=delivery',
-      icon: MdMyLocation
-    },
-    {
-      name: 'Insights',
-      href: '/store-manage/analytics',
-      icon: MdInsights
-    },
-    {
-      name: 'Payments',
-      href: '/store-manage/payments',
-      icon: MdPayments
-    },
-    {
-      name: 'Return Ratio',
-      href: '/store-manage/returns',
-      icon: IoStatsChart
-    },
-    {
-      name: 'Advertising',
-      href: '/store-manage/advertisement',
-      icon: RiAdvertisementLine
-    },
-    {
+      key: 'partner',
       name: 'Partner Services',
       href: '/store-manage/support',
       icon: FaHandshake,
       subMenu: [
-        {
-          name: 'Support',
-          href: '/store-manage/support',
-          icon: FaHandshake
-        },
-        {
-          name: 'Warehouse',
-          href: '/store-manage/profile?tab=warehouse',
-          icon: MdWarehouse
-        }
-      ]
-    }
+        { key: 'support', name: 'Support', href: '/store-manage/support' },
+        { key: 'warehouse', name: 'Warehouse', href: '/store-manage/profile?tab=warehouse', icon: MdWarehouse },
+      ],
+    },
   ];
 
-  const isActiveRoute = (href, subMenu = []) => {
-    if (href.includes('?')) return false; // query links (profile tabs) never mark the item active
-    if (pathname === href) return true;
-    if (subMenu.some(item => pathname === item.href)) return true;
-    return pathname.startsWith(href + '/');
-  };
-
   return (
-    <aside className="w-24 h-[calc(100vh-64px)] bg-white border-r border-gray-200">
-      <nav className="flex flex-col gap-4 py-4">
-        {navigationLinks.map((item, index) => {
-          const isActive = isActiveRoute(item.href, item.subMenu || []);
-          
+    <aside className="w-24 h-[calc(100vh-64px)] bg-white border-r border-gray-200 overflow-y-auto">
+      <nav className="flex flex-col gap-1 py-3" aria-label="Seller menu">
+        {navigationLinks.map((item) => {
+          const isActive = active.item === item.key;
           return (
-            <div 
-              key={index}
+            <div
+              key={item.key}
               className="relative"
-              onMouseEnter={() => setHoveredMenu(item.name)}
+              onMouseEnter={() => setHoveredMenu(item.key)}
               onMouseLeave={() => setHoveredMenu(null)}
             >
               <Link
                 href={item.href}
-                className={`flex flex-col items-center justify-center px-2 py-2 text-[11px] font-medium transition-colors text-center
-                  ${isActive 
-                    ? 'text-primary' 
-                    : 'text-gray-700 hover:text-primary'}`}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative mx-1.5 flex flex-col items-center justify-center rounded-md px-1.5 py-2 text-center text-[11px] font-medium transition-colors
+                  ${isActive ? 'bg-primary/10 text-primary' : 'text-gray-700 hover:bg-gray-50 hover:text-primary'}`}
               >
-                <item.icon className={`w-4 h-4 mb-1 ${isActive ? 'text-primary' : 'text-gray-500'}`} />
+                {isActive && <span className="absolute -left-1.5 top-1.5 bottom-1.5 w-1 rounded-r bg-primary" aria-hidden="true" />}
+                <item.icon className={`mb-1 h-4 w-4 ${isActive ? 'text-primary' : 'text-gray-500'}`} aria-hidden="true" />
                 {item.name}
               </Link>
 
-              {/* Submenu */}
-              {item.subMenu && hoveredMenu === item.name && (
-                <div className="absolute left-24 top-0 w-50 bg-white border border-gray-200 rounded-md shadow-lg py-2 z-50">
-                  {item.subMenu.map((subItem, subIndex) => {
-                    const isSubActive = pathname === subItem.href;
+              {item.subMenu && hoveredMenu === item.key && (
+                <div className="absolute left-24 top-0 z-50 w-48 rounded-md border border-gray-200 bg-white py-2 shadow-lg">
+                  {item.subMenu.map((subItem) => {
+                    const isSubActive = isActive && active.sub === subItem.key;
                     return (
                       <Link
-                        key={subIndex}
+                        key={subItem.key}
                         href={subItem.href}
-                        className={`flex items-center gap-2 px-4 py-2 text-sm transition-colors
-                          ${isSubActive
-                            ? 'hover:bg-gray-50'
-                            : 'hover:bg-gray-50'}`}
+                        aria-current={isSubActive ? 'page' : undefined}
+                        className={`flex items-center gap-2 px-4 py-2 text-sm transition-colors hover:bg-gray-50
+                          ${isSubActive ? 'font-semibold text-primary' : 'text-gray-700'}`}
                       >
                         {subItem.name}
                       </Link>
@@ -152,4 +129,4 @@ const Sidebar = () => {
   );
 };
 
-export default Sidebar; 
+export default Sidebar;

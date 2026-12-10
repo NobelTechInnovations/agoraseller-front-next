@@ -57,11 +57,16 @@ function Row({ label, value, minus, strong, hint }) {
 }
 
 /**
- * The breakdown card: selling price → each fee → what reaches the bank.
- *   estimate: one entry of the estimate response; meta: { weight_g, weight_assumed }
+ * The breakdown card: selling price → Oykloom's fees → what reaches the bank.
+ *   estimate: one entry of the estimate response
+ *   meta: the rest of the response ({ buyer_delivery: { standard, same_day, weight_assumed }, weight_g })
+ * The buyer pays delivery, so it is shown for information, never deducted.
  */
 export function PayoutBreakdown({ estimate, meta, loading, error, showLink = true, className = '' }) {
-  const weightText = meta?.weight_assumed ? 'counted as 500 g' : `${Number(meta?.weight_g || 0).toLocaleString('en-IN')} g`;
+  const delivery = meta?.buyer_delivery || null;
+  const weightText = delivery?.weight_assumed ? '500 g' : `${Number(meta?.weight_g || 0).toLocaleString('en-IN')} g`;
+  const gstKind = estimate?.gst_intra ? 'CGST + SGST' : 'IGST';
+  const holdDays = estimate?.payout_hold_days ?? 15;
   return (
     <section aria-live="polite" className={`rounded-lg border border-green-200 bg-green-50/60 p-4 ${className}`}>
       <div className="flex items-start justify-between gap-3">
@@ -70,7 +75,7 @@ export function PayoutBreakdown({ estimate, meta, loading, error, showLink = tru
             <Icon icon="mdi:bank-transfer-in" width={18} className="text-green-700" aria-hidden="true" />
             You receive in your bank
           </h4>
-          <p className="mt-0.5 text-xs text-gray-600">For one unit sold, after every Oykloom fee</p>
+          <p className="mt-0.5 text-xs text-gray-600">For one unit sold, after Oykloom&apos;s fees</p>
         </div>
         <p className="text-right">
           <span className="block text-2xl font-bold tabular-nums text-green-700">
@@ -91,19 +96,22 @@ export function PayoutBreakdown({ estimate, meta, loading, error, showLink = tru
             <Row label="Selling price" value={estimate.selling_price} />
             <Row label="Commission" hint={`(${pct(estimate.commission_rate)})`} value={estimate.commission} minus />
             <Row label="Platform fee" hint="(per unit)" value={estimate.platform_fee} minus />
-            <Row label="Oykloom delivery" hint={`(${weightText})`} value={estimate.delivery_fee} minus />
-            <Row label="GST on fees" hint={`(${pct(estimate.gst_rate)})`} value={estimate.gst} minus />
+            <Row label="GST on Oykloom fees" hint={`(${pct(estimate.gst_rate)} ${gstKind})`} value={estimate.gst} minus />
             <Row label="Total fees" value={estimate.total_fees} minus />
             <Row label="You receive" value={estimate.you_receive} strong />
           </dl>
-          {meta?.weight_assumed && (
-            <p className="mt-2 flex items-start gap-1.5 text-xs text-amber-800">
-              <Icon icon="mdi:scale" width={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-              No weight entered, so delivery is counted for 500 g. Enter the packed weight for the exact fee.
+          {delivery && (
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-gray-700">
+              <Icon icon="mdi:truck-delivery-outline" width={14} className="mt-0.5 shrink-0 text-green-700" aria-hidden="true" />
+              <span>
+                The buyer pays delivery, not you: {inr(delivery.standard)} standard for {weightText}
+                {delivery.weight_assumed ? ' (no weight entered)' : ''}, or {inr(delivery.same_day)} same-day from your store.
+              </span>
             </p>
           )}
           <p className="mt-2 text-xs text-gray-600">
-            Delivery is ₹49 up to 500 g, then ₹25 for each extra 500 g. Fees are fixed when the order is placed and taken from the payout once the order is delivered.
+            Fees are fixed when the order is placed. You are paid {holdDays} days after delivery.
+            GST on your own sales is yours to file; Oykloom does not deduct it.
             {showLink && <> <Link href="/fees" className="font-medium text-primary underline" target="_blank">All fees and charges</Link></>}
           </p>
         </>

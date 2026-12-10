@@ -80,8 +80,9 @@ export function EarningsCard({ order }) {
     ['Items total', inr(f.gross), ''],
     [`Commission (${pct(f.rates?.commission_rate ?? 0)})`, `− ${inr(f.commission)}`, ''],
     ['Platform fee', `− ${inr(f.platform_fee)}`, ''],
-    [`Delivery fee (${f.weight_known && f.weight_g ? `${(f.weight_g / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : '500 g assumed'})`, `− ${inr(f.delivery_fee)}`, ''],
-    [`GST on fees (${pct(f.rates?.gst_rate ?? GST)})`, `− ${inr(f.gst)}`, ''],
+    // Orders placed before 9 Dec 2026 charged the seller for delivery; newer ones never do (the buyer pays).
+    ...(f.delivery_fee > 0 ? [[`Delivery fee (${f.weight_known && f.weight_g ? `${(f.weight_g / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : '500 g assumed'})`, `− ${inr(f.delivery_fee)}`, '']] : []),
+    [`GST on fees (${pct(f.rates?.gst_rate ?? GST)}${f.gst_intra ? ' CGST + SGST' : f.igst > 0 ? ' IGST' : ''})`, `− ${inr(f.gst)}`, ''],
   ] : [];
   const chargesTotal = round2(charges.reduce((t, c) => t + (c.total || 0), 0));
   const cancelled = ['cancelled', 'rejected'].includes(order.status);

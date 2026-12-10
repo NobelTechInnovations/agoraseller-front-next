@@ -22,7 +22,7 @@ export function useAiAvailable() {
   return Boolean(available);
 }
 
-export function AiWriteButton({ onClick, busy, disabled, label = 'Write with AI', title }) {
+export function AiWriteButton({ onClick, busy, disabled, label = 'Write with AI', busyLabel = 'Writing…', title }) {
   return (
     <button
       type="button"
@@ -32,7 +32,7 @@ export function AiWriteButton({ onClick, busy, disabled, label = 'Write with AI'
       className="inline-flex shrink-0 items-center gap-2 border border-gray-300 bg-white !px-3 !py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
     >
       {busy ? <Spinner size={14} /> : <Icon icon="mdi:pencil-outline" width="16" aria-hidden="true" />}
-      {busy ? 'Writing…' : label}
+      {busy ? busyLabel : label}
     </button>
   );
 }
