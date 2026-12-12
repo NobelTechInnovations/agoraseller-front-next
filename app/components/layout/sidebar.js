@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { HiHome } from 'react-icons/hi';
 import { BsListTask, BsBox, BsPlusCircle } from 'react-icons/bs';
-import { MdInventory2, MdPayments, MdWarehouse, MdInsights, MdMyLocation } from 'react-icons/md';
+import { MdInventory2, MdPayments, MdWarehouse, MdInsights, MdMyLocation, MdStorefront } from 'react-icons/md';
 import { addProductHref } from '../../utils/sellerLinks';
 import { IoStatsChart } from 'react-icons/io5';
 import { RiAdvertisementLine } from 'react-icons/ri';
@@ -16,6 +16,7 @@ import { FaHandshake } from 'react-icons/fa';
  * "Inventory" matched the listing and add-product pages too.
  */
 const PREFIXES = [
+  ['shop', '/store-manage/shop'],
   ['orders', '/store-manage/orders'],
   ['insights', '/store-manage/analytics'],
   ['payments', '/store-manage/payments'],
@@ -60,6 +61,8 @@ const Sidebar = () => {
         { key: 'add', name: 'Add Product', href: addProductHref(session), icon: BsPlusCircle },
       ],
     },
+    // Small shops: Oykloom's shared items, quantities, open/closed
+    { key: 'shop', name: 'My Shop', href: '/store-manage/shop', icon: MdStorefront },
     { key: 'inventory', name: 'Inventory', href: '/store-manage/inventory', icon: MdInventory2 },
     { key: 'orders', name: 'Orders', href: '/store-manage/orders', icon: BsBox },
     // Same-day delivery circle around the store (profile → Delivery Area tab)
