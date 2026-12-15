@@ -1456,11 +1456,11 @@ const ProductDetailsPage = ({ params }) => {
                           <span>Saving...</span>
                         </>
                       ) : (
-                        'Save & publish'
+                        'Submit product'
                       )}
                     </button>
                   </div>
-                  <p className="mt-2 text-right text-xs text-gray-500">Listings are checked automatically. Most go live within a minute.</p>
+                  <p className="mt-2 text-right text-xs text-gray-500">Every new product is checked first, then goes live by itself. You can follow it under Listings.</p>
                 </form>
               </div>
             </div>
@@ -1482,7 +1482,7 @@ const ProductDetailsPage = ({ params }) => {
                     alt="Product thumbnail"
                     fill
                     sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                    className="object-cover rounded-lg"
+                    className="object-contain rounded-lg border border-gray-200 bg-white"
                     unoptimized
                     onLoad={() => setImageLoading(prev => ({ ...prev, thumbnail: false }))}
                     onError={() => {
@@ -1505,7 +1505,7 @@ const ProductDetailsPage = ({ params }) => {
                         alt={`Gallery image ${index + 1}`}
                         fill
                         sizes="(max-width: 768px) 50vw, (max-width: 1200px) 25vw, 16vw"
-                        className="object-cover rounded-lg"
+                        className="object-contain rounded-lg border border-gray-200 bg-white"
                         unoptimized
                         onLoad={() => {
                           if (index === imageUrls.gallery.length - 1) {

@@ -90,7 +90,7 @@ const SECTIONS = [
       {
         id: 'add-product',
         q: 'How do I add a product?',
-        a: 'Use Add Product in the top bar or under Listings in the side menu. Each listing is checked automatically when you save it, and most go live within a minute.',
+        a: 'Use Add Product in the top bar or under Listings in the side menu. Every new product is checked first (details, photos and quality) and then goes live by itself; the listing shows when. If something is missing, it tells you what to change. A main photo on a white background shows higher in search.',
       },
     ],
   },

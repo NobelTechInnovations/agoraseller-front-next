@@ -9,8 +9,10 @@ import S3Image from '../../../../../components/S3Image';
 import { PageLoader, Spinner } from '../../../../../components/ui/Loader';
 import { apiError } from '../../../../../utils/apiError';
 import { checkFile, uploadFile } from '../../../../../utils/uploadImage';
+import { checkBackground } from '../../../../../utils/whiteBackground';
 import productApi from '../../../_components/api';
 import HtmlDescriptionField, { HTML_DESCRIPTION_MAX } from '../../../_components/HtmlDescriptionField';
+import MainPhoto from '../../../_components/MainPhoto';
 import { StatusBadge, STATUS, btn, discountPct } from '../../../_components/productUi';
 import { usePayoutEstimates, PayoutBreakdown, YouReceiveLine } from '../../../../../components/inventory/PayoutEstimate';
 import { useAiAvailable, AiWriteButton, keywordsText, keywordsList } from '../../../_components/aiWrite';
@@ -167,6 +169,8 @@ export default function EditProductPage({ params }) {
   const [banner, setBanner] = useState(null);
   const [photoBusy, setPhotoBusy] = useState(0);
   const [photoError, setPhotoError] = useState('');
+  const [mainBusy, setMainBusy] = useState(false);
+  const [photoChecks, setPhotoChecks] = useState({}); // by address: { white, width, height }, null when it can't be read
   const [comboBusy, setComboBusy] = useState({});
   const [brandDoc, setBrandDoc] = useState(null); // { name, url } once uploaded
   const [docBusy, setDocBusy] = useState(false);
@@ -201,6 +205,22 @@ export default function EditProductPage({ params }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => clearTimeout(watchRef.current), []);
+
+  // Which of the stored photos are on white: the server's answer for the main one, the browser's for the rest.
+  const photos = form?.photos;
+  const savedCheck = details?.images?.main_check;
+  useEffect(() => {
+    let gone = false;
+    for (const url of photos || []) {
+      if (photoChecks[url] !== undefined) continue;
+      if (savedCheck?.url === url && typeof savedCheck.white === 'boolean') {
+        setPhotoChecks((c) => ({ ...c, [url]: { white: savedCheck.white, width: savedCheck.width, height: savedCheck.height } }));
+      } else {
+        checkBackground(url).then((check) => { if (!gone) setPhotoChecks((c) => (c[url] === undefined ? { ...c, [url]: check } : c)); });
+      }
+    }
+    return () => { gone = true; };
+  }, [photos, savedCheck, photoChecks]);
 
   // While the automatic check runs (usually seconds), look again until it answers.
   const watchReview = useCallback((before, tries = 0) => {
@@ -244,7 +264,13 @@ export default function EditProductPage({ params }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  // ───────── photos
+  // ───────── photos (the first one is the main photo)
+  const upload = async (file) => {
+    const check = await checkBackground(file);
+    const url = await uploadFile(file, 'products');
+    setPhotoChecks((c) => ({ ...c, [url]: check }));
+    return url;
+  };
   const addPhotos = async (files) => {
     setPhotoError('');
     const list = Array.from(files || []);
@@ -257,14 +283,34 @@ export default function EditProductPage({ params }) {
       if (bad) { setPhotoError(`${file.name}: ${bad}`); continue; }
       setPhotoBusy((n) => n + 1);
       try {
-        const url = await uploadFile(file, 'products');
+        const url = await upload(file);
         set((f) => ({ photos: [...f.photos, url] }));
         clearError('photos');
       } catch (err) {
-        setPhotoError(`${file.name}: upload failed (${err.message || 'try again'})`);
+        setPhotoError(`${file.name}: upload failed (${apiError(err, 'try again')})`);
       } finally {
         setPhotoBusy((n) => n - 1);
       }
+    }
+  };
+  // A new main photo goes first; the one before it stays among the others.
+  const setMainPhoto = async (file) => {
+    setPhotoError('');
+    const bad = checkFile(file, 'image');
+    if (bad) { setErrors((e) => ({ ...e, photos: `${file.name}: ${bad}` })); return; }
+    if (form.photos.length + photoBusy >= MAX_PHOTOS) {
+      setErrors((e) => ({ ...e, photos: `You have ${MAX_PHOTOS} photos. Remove one below, then add the new main photo.` }));
+      return;
+    }
+    setMainBusy(true);
+    try {
+      const url = await upload(file);
+      set((f) => ({ photos: [url, ...f.photos] }));
+      clearError('photos');
+    } catch (err) {
+      setErrors((e) => ({ ...e, photos: `${file.name}: upload failed (${apiError(err, 'try again')})` }));
+    } finally {
+      setMainBusy(false);
     }
   };
   const movePhotoFirst = (i) => set((f) => ({ photos: [f.photos[i], ...f.photos.filter((_, j) => j !== i)] }));
@@ -364,7 +410,7 @@ export default function EditProductPage({ params }) {
     if (form.htmlDescription.length > HTML_DESCRIPTION_MAX) e.htmlDescription = 'Keep the HTML description under 60,000 characters';
     if (form.metaTitle.trim().length > 70) e.metaTitle = 'Keep the search title to 70 characters or fewer';
     if (form.metaDescription.trim().length > 160) e.metaDescription = 'Keep the search description to 160 characters or fewer';
-    if (!form.photos.length) e.photos = 'Add at least one photo';
+    if (!form.photos.length) e.photos = 'Add the main photo';
     metaAttrs.forEach((a) => { if (a.isRequired && !str(form.attrs[a.name]).trim()) e[`attr_${a.name}`] = `${a.name} is required`; });
     if (!form.brand.trim()) e.brand = 'Choose or type a brand (pick “Generic” if it has none)';
     if (needsDoc && !brandDoc) e.brandDoc = 'Upload the brand authorisation document for the new brand';
@@ -505,10 +551,13 @@ export default function EditProductPage({ params }) {
   ];
   const brandValue = form.brand ? (brandOptions.find((o) => o.value.toLowerCase() === form.brand.toLowerCase()) || { value: form.brand, label: form.brand }) : null;
   const review = details.review || null;
+  // Another photo that is on white, when the main one isn't.
+  const whiteOther = photoChecks[form.photos[0]]?.white === false ? form.photos.findIndex((u, i) => i > 0 && photoChecks[u]?.white) : -1;
+  const tips = ['published', 'in-review'].includes(status) ? review?.warnings || [] : [];
   const statusNote = {
     published: 'This product is live. Price and stock changes reach buyers within about a minute. Changes to the title, description, photos, brand, details or variants are checked again automatically; most are live within a minute.',
-    'in-review': review?.message || 'Checking your listing. It goes live in a minute if all is well.',
-    draft: 'Finish the details and save. Listings are checked automatically and most go live within a minute.',
+    'in-review': review?.message || 'Checking your listing now.',
+    draft: 'Finish the details and save. Every new product is checked first, then goes live by itself.',
     varification_failed: review?.reasons?.length ? 'This listing can’t go live yet. Change these, then save:' : (review?.message || 'This listing can’t go live yet. Fix the details and save.'),
     suspended: 'Oykloom suspended this product. You can update it, but it stays hidden until Oykloom reviews it.',
     archived: 'This product is archived and hidden from buyers. Saving keeps it archived; use “Publish” on the listings page to sell it again.',
@@ -569,6 +618,14 @@ export default function EditProductPage({ params }) {
                   <ul className="mt-2 list-disc space-y-1 pl-5">
                     {review.reasons.map((r) => <li key={r}>{r}</li>)}
                   </ul>
+                )}
+                {tips.length > 0 && (
+                  <div className="mt-3 border-t border-current/15 pt-2">
+                    <p className="font-medium">Could be better (not required):</p>
+                    <ul className="mt-1 list-disc space-y-1 pl-5">
+                      {tips.map((w) => <li key={w.code}>{w.text}</li>)}
+                    </ul>
+                  </div>
                 )}
                 {status === 'suspended' && <> <Link href="/store-manage/support" className="font-medium underline">Raise a support ticket</Link></>}
               </div>
@@ -829,14 +886,14 @@ export default function EditProductPage({ params }) {
                   {!dirty ? 'No unsaved changes.'
                     : status === 'published' && contentDirty ? <span className="text-amber-700">These changes are checked again before they go live. Most are live within a minute.</span>
                       : status === 'published' ? 'Price and stock changes reach buyers within about a minute.'
-                        : (status === 'draft' || status === 'varification_failed') ? 'Saving checks the listing and publishes it when everything is in order.'
+                        : (status === 'draft' || status === 'varification_failed') ? 'Saving sends the listing for review. It goes live by itself when everything is in order.'
                           : 'You have unsaved changes.'}
                 </p>
                 <div className="flex gap-2">
                   <Link href={LISTINGS} className="inline-flex items-center border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
                     {dirty ? 'Cancel' : 'Back to listings'}
                   </Link>
-                  <button type="submit" disabled={saving || photoBusy > 0 || docBusy || Object.values(comboBusy).some(Boolean)}
+                  <button type="submit" disabled={saving || photoBusy > 0 || mainBusy || docBusy || Object.values(comboBusy).some(Boolean)}
                     className="inline-flex items-center gap-2 border border-blue-700 bg-blue-700 !px-4 !py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60">
                     {saving && <Spinner size={14} className="text-white" />}
                     {saving ? 'Saving…' : (status === 'draft' || status === 'varification_failed') ? 'Save & publish' : 'Save changes'}
@@ -850,32 +907,44 @@ export default function EditProductPage({ params }) {
         {/* Photos */}
         <aside className="w-full shrink-0 lg:w-80">
           <div className="rounded-lg border border-gray-300 bg-white p-5 lg:sticky lg:top-4">
-            <h4 className="text-lg font-medium text-gray-800">Product photos</h4>
-            <p className="mb-3 text-xs text-gray-500">The first photo is the cover. Up to {MAX_PHOTOS}; JPG, PNG or WebP, 5 MB each.</p>
-            <div className="grid grid-cols-2 gap-2">
-              {form.photos.map((src, i) => (
-                <div key={src} className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
-                  <S3Image src={src} alt={`Photo ${i + 1}`} width={140} height={140} className="h-full w-full" />
-                  {i === 0 && <span className="absolute left-1 top-1 rounded bg-primary px-1.5 text-[11px] font-semibold text-white">Cover</span>}
-                  <div className="absolute inset-x-0 bottom-0 flex justify-end gap-1 bg-black/55 p-1">
-                    {i > 0 && (
-                      <button type="button" onClick={() => movePhotoFirst(i)} title="Make this the cover photo" aria-label={`Make photo ${i + 1} the cover`}
-                        className="mr-auto rounded !p-1 text-white hover:bg-white/20">
+            <MainPhoto
+              src={form.photos[0]}
+              check={photoChecks[form.photos[0]]}
+              busy={mainBusy}
+              disabled={saving}
+              error={errors.photos}
+              onPick={setMainPhoto}
+              onRemove={() => removePhoto(0)}
+              other={whiteOther > 0 ? whiteOther : null}
+              onUseOther={movePhotoFirst}
+            />
+
+            <h4 className="mt-6 text-sm font-semibold text-gray-800">More photos</h4>
+            <p className="mb-3 mt-0.5 text-xs text-gray-500">The back, close-ups, the product in use, in any setting. Up to {MAX_PHOTOS - 1}.</p>
+            <div className="grid grid-cols-3 gap-2">
+              {form.photos.slice(1).map((src, n) => {
+                const i = n + 1;
+                return (
+                  <div key={src} className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-white">
+                    <S3Image src={src} alt={`Photo ${i + 1}`} width={140} height={140} className="h-full w-full" />
+                    <div className="absolute inset-x-0 bottom-0 flex justify-between gap-1 bg-black/55 p-0.5">
+                      <button type="button" onClick={() => movePhotoFirst(i)} title="Use as the main photo" aria-label={`Use photo ${i + 1} as the main photo`}
+                        className="rounded !p-1 text-white hover:bg-white/20">
                         <Icon icon="mdi:star-outline" width="16" />
                       </button>
-                    )}
-                    <button type="button" onClick={() => removePhoto(i)} title="Remove this photo" aria-label={`Remove photo ${i + 1}`}
-                      className="rounded !p-1 text-white hover:bg-white/20">
-                      <Icon icon="mdi:trash-can-outline" width="16" />
-                    </button>
+                      <button type="button" onClick={() => removePhoto(i)} title="Remove this photo" aria-label={`Remove photo ${i + 1}`}
+                        className="rounded !p-1 text-white hover:bg-white/20">
+                        <Icon icon="mdi:trash-can-outline" width="16" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {Array.from({ length: photoBusy }).map((_, i) => (
                 <div key={`busy-${i}`} className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50"><Spinner /></div>
               ))}
               {form.photos.length + photoBusy < MAX_PHOTOS && (
-                <label className={`flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed text-center text-xs ${errors.photos ? 'border-red-400 text-red-600' : 'border-gray-300 text-gray-500 hover:border-primary hover:text-primary'}`}>
+                <label className="flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 text-center text-xs text-gray-500 focus-within:ring-2 focus-within:ring-primary hover:border-primary hover:text-primary">
                   <span className="text-2xl leading-none">+</span>
                   Add photos
                   <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only"
@@ -883,7 +952,6 @@ export default function EditProductPage({ params }) {
                 </label>
               )}
             </div>
-            <Err>{errors.photos}</Err>
             {photoError && <p className="mt-2 text-sm text-red-600">{photoError}</p>}
             {status === 'published' && <p className="mt-3 text-xs text-gray-500">Photo changes are checked automatically before they go live.</p>}
           </div>

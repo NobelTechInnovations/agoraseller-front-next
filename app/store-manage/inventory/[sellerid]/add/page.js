@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { checkFile, uploadFile } from '../../../../utils/uploadImage';
+import { checkBackground } from '../../../../utils/whiteBackground';
 import axiosInstance from '../../../../utils/axios';
 import HtmlDescriptionField, { HTML_DESCRIPTION_MAX } from '../../_components/HtmlDescriptionField';
 import productApi from '../../_components/api';
+import MainPhoto from '../../_components/MainPhoto';
+import S3Image from '../../../../components/S3Image';
 import { useAiAvailable, AiWriteButton, keywordsText, keywordsList } from '../../_components/aiWrite';
 import { apiError } from '../../../../utils/apiError';
 import { getSession } from 'next-auth/react';
@@ -18,6 +20,8 @@ const AddProduct = () => {
   const [categoryPathIds, setCategoryPathIds] = useState([]);
   const [uploadedImages, setUploadedImages] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [mainBusy, setMainBusy] = useState(false);
+  const [mainError, setMainError] = useState('');
   const [uploadError, setUploadError] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [title, setTitle] = useState('');
@@ -116,6 +120,36 @@ const AddProduct = () => {
     }
   };
 
+  // One photo stored, with a local preview and whether it is on a white background.
+  const storePhoto = async (file) => {
+    const check = await checkBackground(file);
+    const storedUrl = await uploadFile(file, 'products');
+    return { url: URL.createObjectURL(file), name: file.name, storedUrl, check };
+  };
+
+  // The main photo is the first one. A new one goes first; the one before it stays among the others.
+  const handleMainPhoto = async (file) => {
+    setMainError('');
+    const problem = checkFile(file);
+    if (problem) { setMainError(`${file.name}: ${problem}`); return; }
+    if (uploadedImages.length >= MAX_IMAGES) {
+      setMainError(`You have ${MAX_IMAGES} photos. Remove one below, then add the new main photo.`);
+      return;
+    }
+    setMainBusy(true);
+    try {
+      const stored = await storePhoto(file);
+      setUploadedImages((prev) => [stored, ...prev]);
+    } catch (error) {
+      setMainError(`${file.name}: ${apiError(error, 'the upload failed, try again')}`);
+    } finally {
+      setMainBusy(false);
+    }
+  };
+  const makeMain = (index) => setUploadedImages((prev) => [prev[index], ...prev.filter((_, i) => i !== index)]);
+  const mainPhoto = uploadedImages[0] || null;
+  const whiteOther = mainPhoto?.check?.white === false ? uploadedImages.findIndex((img, i) => i > 0 && img.check?.white) : -1;
+
   const handleFileUpload = async (event) => {
     const files = event.target.files;
     if (!files || files.length === 0) return;
@@ -141,12 +175,7 @@ const AddProduct = () => {
         const problem = checkFile(file);
         if (problem) throw new Error(`${file.name}: ${problem}`);
         try {
-          const storedUrl = await uploadFile(file, 'products');
-          return {
-            url: URL.createObjectURL(file), // Local preview
-            name: file.name,
-            storedUrl,
-          };
+          return await storePhoto(file);
         } catch (error) {
           console.error('Error uploading photo:', error);
           throw new Error(`Failed to upload ${file.name}: ${apiError(error, 'please try again')}`);
@@ -155,6 +184,7 @@ const AddProduct = () => {
 
       const uploadedResults = await Promise.all(uploadPromises);
       setUploadedImages(prev => [...prev, ...uploadedResults]);
+      setMainError('');
     } catch (error) {
       console.error('Error handling files:', error);
       setUploadError(error.message || 'Failed to process selected images');
@@ -309,7 +339,8 @@ const AddProduct = () => {
     }
 
     if (uploadedImages.length === 0) {
-      setUploadError('Please upload at least one image');
+      setMainError('Add the main photo first');
+      setUploadError('Add the main photo first');
       return;
     }
 
@@ -581,14 +612,27 @@ const AddProduct = () => {
           {/* Image Upload Section - 1/3 width */}
           <div className="w-1/3">
             <div className="bg-white p-6 rounded-lg border border-gray-300">
-              <div className="flex justify-between items-center mb-4">
-                <h4 className="text-lg font-medium text-gray-800">Product Images</h4>
+              <MainPhoto
+                src={mainPhoto?.url}
+                check={mainPhoto?.check}
+                busy={mainBusy}
+                disabled={isSubmitting}
+                error={mainError}
+                onPick={handleMainPhoto}
+                onRemove={() => handleRemoveImage(0)}
+                other={whiteOther > 0 ? whiteOther : null}
+                onUseOther={makeMain}
+              />
+
+              <div className="mt-6 flex justify-between items-center">
+                <h4 className="text-sm font-semibold text-gray-800">More photos</h4>
                 <div className="text-sm bg-gray-100 px-2 py-1 rounded-md">
                   <span className={uploadedImages.length === MAX_IMAGES ? "font-bold text-indigo-600" : ""}>
-                    {uploadedImages.length}/{MAX_IMAGES} images
+                    {uploadedImages.length}/{MAX_IMAGES} photos
                   </span>
                 </div>
               </div>
+              <p className="mb-3 mt-0.5 text-xs text-gray-500">The back, close-ups, the product in use, in any setting.</p>
               
               <div 
                 className={`border-2 border-dashed ${uploadedImages.length >= MAX_IMAGES ? 'border-gray-200 bg-gray-50' : 'border-gray-300'} rounded-lg p-6 text-center`}
@@ -615,7 +659,7 @@ const AddProduct = () => {
                       htmlFor="file-upload"
                       className={`relative ${uploadedImages.length >= MAX_IMAGES ? 'cursor-not-allowed bg-gray-100 text-gray-400' : 'cursor-pointer bg-white text-indigo-600 hover:text-indigo-500'} rounded-md font-medium focus-within:outline-none focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-indigo-500`}
                     >
-                      <span>{uploadedImages.length >= MAX_IMAGES ? 'Maximum images reached' : 'Upload a file'}</span>
+                      <span>{uploadedImages.length >= MAX_IMAGES ? 'Maximum reached' : 'Upload photos'}</span>
                       <input 
                         id="file-upload" 
                         name="file-upload" 
@@ -633,7 +677,7 @@ const AddProduct = () => {
                   {uploadedImages.length < MAX_IMAGES ? (
                     <p className="text-xs text-gray-500">JPG, PNG or WebP, up to 5 MB each</p>
                   ) : (
-                    <p className="text-xs text-gray-500">You&apos;ve reached the maximum of {MAX_IMAGES} images</p>
+                    <p className="text-xs text-gray-500">You&apos;ve reached the maximum of {MAX_IMAGES} photos</p>
                   )}
                 </div>
               </div>
@@ -667,37 +711,27 @@ const AddProduct = () => {
                 </div>
               )}
 
-              {/* Image Preview Section */}
-              {uploadedImages.length > 0 && (
-                <div className="mt-4">
-                  <h5 className="text-sm font-medium text-gray-700 mb-2">Uploaded Images</h5>
-                  <div className="grid grid-cols-3 gap-2">
-                    {uploadedImages.map((image, index) => (
-                      <div key={index} className="relative aspect-square group">
-                        <div className="h-full w-full relative">
-                          <Image
-                            src={image.url}
-                            alt={image.name}
-                            fill
-                            className="object-cover rounded-lg"
-                          />
-                        </div>
-                        <button 
-                          onClick={() => handleRemoveImage(index)}
-                          className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                          aria-label="Remove image"
-                          title="Remove image"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                          </svg>
-                        </button>
-                        <div className="absolute bottom-1 left-1 bg-black bg-opacity-60 text-white text-xs px-1.5 py-0.5 rounded">
-                          {index + 1}/{uploadedImages.length}
+              {/* The other photos; the first one shows in the main slot above */}
+              {uploadedImages.length > 1 && (
+                <div className="mt-4 grid grid-cols-3 gap-2">
+                  {uploadedImages.slice(1).map((image, n) => {
+                    const index = n + 1;
+                    return (
+                      <div key={image.storedUrl} className="relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-white">
+                        <S3Image src={image.url} alt={image.name} width={120} height={120} className="h-full w-full" />
+                        <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/55 px-1 py-0.5">
+                          <button type="button" onClick={() => makeMain(index)} title="Use as the main photo"
+                            className="!p-0.5 text-[11px] font-medium text-white hover:underline">
+                            Main
+                          </button>
+                          <button type="button" onClick={() => handleRemoveImage(index)} title="Remove this photo" aria-label={`Remove photo ${index + 1}`}
+                            className="!p-0.5 text-[11px] font-medium text-white hover:underline">
+                            Remove
+                          </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -710,7 +744,7 @@ const AddProduct = () => {
         <button
           type="button"
           onClick={handleSaveAndNext}
-          disabled={isSubmitting}
+          disabled={isSubmitting || isUploading || mainBusy}
           className={`inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white 
             ${isSubmitting 
               ? 'bg-indigo-400 cursor-not-allowed' 

@@ -12,7 +12,7 @@ export const STATUS = {
   'in-review': {
     label: 'In review',
     tone: 'bg-info-100 text-info-800',
-    help: 'Being checked. Most listings go live within a minute.',
+    help: 'Being checked. A new product goes live by itself when its review time is over.',
   },
   draft: {
     label: 'Draft',
@@ -68,6 +68,30 @@ export const fmtDate = (d, withTime = false) => {
   return date.toLocaleString('en-IN', withTime
     ? { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }
     : { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+/** "at 6:45 pm", with the day when that isn't today. */
+export const liveAt = (iso) => {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return 'soon';
+  const time = at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return at.toDateString() === new Date().toDateString()
+    ? `at ${time}`
+    : `on ${at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} at ${time}`;
+};
+
+/** One short line for the points a live product could do better on. */
+export const tipOf = (warnings = []) => {
+  const short = {
+    main_image_not_white: 'Main photo isn’t on white',
+    main_image_small: 'Main photo is small',
+    main_image_unreachable: 'Main photo didn’t load',
+    few_photos: 'Add more photos',
+    short_description: 'Write a longer description',
+  };
+  const first = warnings.find((w) => short[w.code]) || warnings[0];
+  if (!first) return '';
+  return `${short[first.code] || first.text}${warnings.length > 1 ? ` (+${warnings.length - 1} more)` : ''}`;
 };
 
 /** "Size: M · Color: Black" from a combination's variant map. */

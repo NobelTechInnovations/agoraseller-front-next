@@ -194,7 +194,6 @@ function ProfileContent() {
       }
       
       const data = await response.json();
-      console.log('IFSC API response:', data);
       
       // Auto-fill bank details from the API response
       setBankFormData(prev => ({
@@ -962,6 +961,11 @@ function ProfileContent() {
                 <div>
                   <div className="flex justify-between items-center mb-4">
                     <h3 className="text-lg font-medium text-gray-900">Business Details</h3>
+                    {profileData.review && !['approved', 'refused'].includes(profileData.review.state) && (
+                      <Link href="/onboarding/business-details" className="px-4 py-1.5 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">
+                        {profileData.business_details?.business_name ? 'Edit' : 'Add business details'}
+                      </Link>
+                    )}
                   </div>
                   
                   {profileData.business_details ? (

@@ -140,7 +140,7 @@ export default function CampaignForm({ campaignId = null, limits: givenLimits, o
   return (
     <Modal
       title={editing ? 'Edit campaign' : 'New sponsored campaign'}
-      subtitle="Your products show marked “Sponsored” at the top of matching searches and category pages on the Oykloom website. You pay only when a buyer clicks."
+      subtitle="Your products show marked “Sponsored” in matching searches and category pages, and in the ad spaces across the Oykloom website: home page, menu, product pages and cart. You pay only when a buyer clicks."
       onClose={onClose}
       footer={footer}
       size="max-w-3xl"

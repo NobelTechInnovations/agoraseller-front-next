@@ -43,25 +43,14 @@ export const verifyOTP = async (phone, otp) => {
 };
 
 /**
- * Register a new seller after OTP verification
- * @param {object} sellerData - Seller registration data
- * @returns {Promise} - API response
+ * Sign-up step 1: the signed-in seller's name, email and password.
+ * The account itself was made when the phone's code was entered.
+ * @param {{ name: string, email: string, password: string }} sellerData
+ * @returns {Promise} - API response; rejects when the API refuses
  */
 export const registerSeller = async (sellerData) => {
-  try {
-    const response = await fetch(`${BASE_URL}/v1/seller/user/register`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(sellerData),
-    });
-
-    return await response.json();
-  } catch (error) {
-    console.error("Error registering seller:", error);
-    throw error;
-  }
+  const response = await axiosInstance.post(`${BASE_URL}/v1/seller/user/register`, sellerData);
+  return response.data;
 };
 
 /**

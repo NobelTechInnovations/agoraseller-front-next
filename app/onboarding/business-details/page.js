@@ -1,375 +1,241 @@
-"use client";
+'use client';
 
-import Link from "next/link";
-import { useState, useEffect } from "react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { completeBusinessProfile } from "../../services/api";
-import OnboardingSteps from "../../components/OnboardingSteps";
-import Logo from '../../components/brand/Logo';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import axiosInstance from '../../utils/axios';
+import { apiError } from '../../utils/apiError';
+import { currentPosition } from '../../utils/geolocation';
+import { completeBusinessProfile } from '../../services/api';
+import { useSellerProfile } from '../../components/onboarding/useSellerProfile';
+import OnboardingShell, { Field, FormError, Note, inputClass } from '../../components/onboarding/OnboardingShell';
+import { Spinner } from '../../components/ui/Loader';
+
+const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]{3}$/;
+
+const savedPoint = (business) => {
+  const c = business?.location?.coordinates;
+  return Array.isArray(c) && c.length === 2 && !(Number(c[0]) === 0 && Number(c[1]) === 0) ? { latitude: Number(c[1]), longitude: Number(c[0]), from: 'saved' } : null;
+};
 
 export default function BusinessDetailsPage() {
   const router = useRouter();
-  const [businessName, setBusinessName] = useState("");
-  const [businessAddress, setBusinessAddress] = useState("");
-  const [pincode, setPincode] = useState("");
-  const [documentType, setDocumentType] = useState("pan");
-  const [documentNumber, setDocumentNumber] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const { profile, error: loadError, reload } = useSellerProfile('/onboarding/business-details');
+  const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
-  const [latitude, setLatitude] = useState(null);
-  const [longitude, setLongitude] = useState(null);
-  const [isLoadingLocation, setIsLoadingLocation] = useState(false);
-  
+  const [busy, setBusy] = useState(null); // 'gps' | 'find' | 'save'
+  const [point, setPoint] = useState(null); // { latitude, longitude, accuracy?, from }
+  const [placeNote, setPlaceNote] = useState(null); // { tone: 'ok' | 'warn' | 'error', text }
+
   useEffect(() => {
-    // Check if token exists and is valid
-    const authData = localStorage.getItem('sellerAuth');
-    if (!authData) {
-      // router.push('/onboarding');
-      return;
-    }
-    
-    try {
-      const { token, expiry } = JSON.parse(authData);
-      const now = new Date().getTime();
-      
-      if (now > expiry) {
-        // Token expired
-        localStorage.removeItem('sellerAuth');
-        router.push('/onboarding');
-      }
-    } catch (error) {
-      localStorage.removeItem('sellerAuth');
-      router.push('/onboarding');
-    }
+    if (!profile || form) return;
+    const b = profile.business_details || {};
+    const docs = b.documents || {};
+    setForm({
+      name: b.business_name || '',
+      address: b.business_address || '',
+      pincode: b.pincode || '',
+      idType: docs.tax_id ? 'gst' : 'pan',
+      idNumber: docs.tax_id || docs.pan || '',
+    });
+    setPoint(savedPoint(b));
+  }, [profile, form]);
 
-    // Prevent going back by manipulating browser history
-    window.history.pushState(null, '', window.location.href);
-    const preventGoingBack = () => {
-      window.history.pushState(null, '', window.location.href);
-    };
-    
-    window.addEventListener('popstate', preventGoingBack);
-    
-    return () => {
-      window.removeEventListener('popstate', preventGoingBack);
-    };
-  }, [router]);
-
-  const validateForm = () => {
-    const newErrors = {};
-    
-    if (!businessName.trim()) newErrors.businessName = "Business name is required";
-    if (!businessAddress.trim()) newErrors.businessAddress = "Business address is required";
-    if (!pincode.trim()) newErrors.pincode = "Pincode is required";
-    if (!/^\d{6}$/.test(pincode)) newErrors.pincode = "Pincode must be 6 digits";
-    
-    if (documentType === "pan" && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(documentNumber)) {
-      newErrors.documentNumber = "Enter a valid PAN number";
-    } else if (documentType === "gst" && !/^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}[Z]{1}[A-Z\d]{1}$/.test(documentNumber)) {
-      newErrors.documentNumber = "Enter a valid GST number";
-    }
-    
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const mapLine = useRef(''); // the address line last filled in from the map
+  const fillFromMap = ({ line, pincode }) => {
+    mapLine.current = line;
+    set({ address: line, ...(pincode ? { pincode } : {}) });
+    setErrors((e) => ({ ...e, address: null, pincode: null }));
   };
 
-  const handleGetLocation = async () => {
-    setIsLoadingLocation(true);
-    setErrors((prev) => ({ ...prev, location: null }));
-
+  // The address at the seller's own position. The map knows the street, not the shop number.
+  const useMyLocation = async () => {
+    setBusy('gps');
+    setPlaceNote(null);
     try {
-      // Get current position using browser's geolocation API
-      const position = await new Promise((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject);
+      const here = await currentPosition();
+      const res = await axiosInstance.post('/v1/seller/accounts/place/reverse', here);
+      const place = res.data?.data || {};
+      const rough = here.accuracy > 1000; // a desktop without GPS: good enough for the area, not for the shop's point
+      if (!rough) setPoint({ ...here, from: 'gps' });
+      const line = place.address && place.pincode ? place.address.replace(new RegExp(`\\s*${place.pincode}$`), '') : place.address;
+      // An address the seller typed stays; the map's one is offered next to it.
+      const typed = form.address.trim().length >= 12 && form.address.trim() !== mapLine.current;
+      if (rough) {
+        setPlaceNote({ tone: 'warn', text: `This device only knows your location to about ${Math.round(here.accuracy / 1000)} km. Check the address, or open this page on your phone at the shop.`, offer: typed ? { line, pincode: place.pincode } : null });
+        if (!typed && line) fillFromMap({ line, pincode: place.pincode });
+      } else if (!line) {
+        setPlaceNote({ tone: 'warn', text: 'Your location is saved, but the map doesn’t know its address. Type the address below.' });
+      } else if (typed) {
+        setPlaceNote({ tone: 'ok', text: `Map point set where you are now. The map calls it: ${place.address}.`, offer: { line, pincode: place.pincode } });
+      } else {
+        fillFromMap({ line, pincode: place.pincode });
+        setPlaceNote({
+          tone: place.pincode && place.pincode_sure ? 'ok' : 'warn',
+          text: !place.pincode ? 'Address found. Add your shop number at the start, and the pincode.'
+            : place.pincode_sure ? 'Address found. Add your shop number or building at the start.'
+              : 'Address found. Add your shop number at the start, and check that the pincode is right.',
+        });
+      }
+    } catch (err) {
+      setPlaceNote({ tone: 'error', text: err?.response ? apiError(err, 'Could not look up the address') : err.message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // The map point for a typed address.
+  const findOnMap = async () => {
+    setBusy('find');
+    setPlaceNote(null);
+    try {
+      const res = await axiosInstance.post('/v1/seller/accounts/place/find', { address: form.address, pincode: form.pincode });
+      const place = res.data?.data || {};
+      setPoint({ latitude: place.latitude, longitude: place.longitude, from: place.source });
+      setPlaceNote(place.source === 'address'
+        ? { tone: 'ok', text: `Found on the map: ${place.address || place.label}.` }
+        : { tone: 'warn', text: `The map only knows the area (${place.label || form.pincode}). At the shop, press “Use my current location” for the exact spot, or move the pin later in Profile ▸ Delivery area.` });
+      if (!form.pincode && place.pincode) set({ pincode: place.pincode });
+    } catch (err) {
+      setPlaceNote({ tone: 'error', text: apiError(err, 'Could not find this address') });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const validate = () => {
+    const e = {};
+    if (form.name.trim().length < 2) e.name = 'Add your shop or business name.';
+    if (form.address.trim().length < 12) e.address = 'Write the full address: shop number, street, area and city.';
+    if (!/^[1-9]\d{5}$/.test(form.pincode)) e.pincode = 'The pincode has 6 digits.';
+    const id = form.idNumber.replace(/[\s-]+/g, '').toUpperCase();
+    if (form.idType === 'pan' && !PAN.test(id)) e.idNumber = 'A PAN has 10 characters, like ABCPE1234F.';
+    if (form.idType === 'gst' && !GSTIN.test(id)) e.idNumber = 'A GSTIN has 15 characters, like 27ABCPE1234F1ZB.';
+    setErrors(e);
+    return !Object.keys(e).length;
+  };
+
+  const save = async () => {
+    if (!validate()) return;
+    setBusy('save');
+    try {
+      const id = form.idNumber.replace(/[\s-]+/g, '').toUpperCase();
+      await completeBusinessProfile({
+        business_name: form.name.trim(),
+        business_address: form.address.trim(),
+        pincode: form.pincode,
+        documents: form.idType === 'pan' ? { pan: id } : { tax_id: id },
+        ...(point ? { latitude: point.latitude, longitude: point.longitude } : {}),
       });
-
-      const { latitude, longitude } = position.coords;
-      setLatitude(latitude);
-      setLongitude(longitude);
-
-      // Use Google Geocoding API to get address details
-      const response = await fetch(
-        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}`
-      );
-      
-      const data = await response.json();
-      
-      if (data.status === "OK" && data.results[0]) {
-        const addressComponents = data.results[0].address_components;
-        const formattedAddress = data.results[0].formatted_address;
-        
-        // Find postal code from address components
-        const postalCode = addressComponents.find(
-          component => component.types.includes("postal_code")
-        );
-        
-        setBusinessAddress(formattedAddress);
-        if (postalCode) {
-          setPincode(postalCode.long_name);
-        }
-      }
-    } catch (error) {
-      console.error("Error getting location:", error);
-      setErrors((prev) => ({
-        ...prev,
-        location: "Failed to get location. Please ensure location access is enabled."
-      }));
+      router.push((profile?.bank_details || []).length ? '/onboarding/thank-you' : '/onboarding/bank-details');
+    } catch (err) {
+      setErrors({ form: apiError(err, 'Could not save the details. Try again.') });
     } finally {
-      setIsLoadingLocation(false);
+      setBusy(null);
     }
   };
 
-  const handleContinue = async () => {
-    if (!validateForm()) return;
-    
-    setIsLoading(true);
-    
-    try {
-      const authData = JSON.parse(localStorage.getItem('sellerAuth'));
-      
-      const payload = {
-        business_name: businessName,
-        business_address: businessAddress,
-        pincode: pincode,
-        country: "IN",
-        currency: "INR",
-        language: "en",
-        location: {
-          type: 'Point',
-          coordinates: [longitude, latitude] // GeoJSON requires this order
-        },
-        documents: {}
-      };
-      
-      if (documentType === "pan") {
-        payload.documents.pan = documentNumber;
-      } else {
-        payload.documents.tax_id = documentNumber;
-      }
-      
-      const data = await completeBusinessProfile(payload, authData.token);
-      
-      if (data.success) {
-        router.push("/onboarding/bank-details");
-      } else {
-        setErrors({ api: data.message || "Failed to save business details. Please try again." });
-      }
-    } catch (error) {
-      setErrors({ api: "Network error. Please try again." });
-      console.error(error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const tone = { ok: 'border-green-200 bg-green-50 text-green-800', warn: 'border-amber-200 bg-amber-50 text-amber-900', error: 'border-red-200 bg-red-50 text-red-700' };
 
   return (
-    <div className="min-h-screen flex bg-white">
-      {/* Left Section - Form */}
-      <div className="w-full md:w-3/5 p-6 md:p-12">
-        <div className="max-w-2xl mx-auto">
-          {/* Header */}
-          <div className="mb-6">
-            <h1 className="sr-only">Sell on Oykloom</h1>
-            <Logo className="h-9 w-auto" label="Seller" />
-          </div>
+    <OnboardingShell
+      step="business"
+      title="Business details"
+      loading={!form}
+      error={loadError}
+      onRetry={reload}
+      aside={(
+        <div className="space-y-4">
+          <h2 className="text-lg font-semibold text-gray-800">What happens with these details</h2>
+          <Note title="Checked straight away">When everything matches, your account is approved by itself. If something is missing or looks mistyped, we tell you exactly what to change.</Note>
+          <Note title="PAN or GSTIN">
+            <p><b>GSTIN:</b> use the one registered in the state you send goods from.</p>
+            <p className="mt-1"><b>PAN:</b> for sellers who don’t have a GST registration.</p>
+          </Note>
+          <Note title="Your shop on the map">Buyers near your shop see your products first, and local drivers collect orders from this point.</Note>
+        </div>
+      )}
+    >
+      {form && (
+        <div className="space-y-4">
+          <FormError>{errors.form}</FormError>
 
-          {/* Progress Steps */}
-          <OnboardingSteps currentStep="business" />
+          <Field id="business-name" label="Shop or business name *" error={errors.name}>
+            <input id="business-name" type="text" value={form.name} onChange={(e) => set({ name: e.target.value })} maxLength={120} autoComplete="organization" className={inputClass(errors.name)} />
+          </Field>
 
-          {/* Main Form */}
-          <div className="bg-white p-4 border border-gray-200 rounded-lg shadow-sm">
-            <h2 className="text-lg font-semibold text-gray-800 mb-4">Business Details</h2>
-
-            <div className="space-y-4">
-              {errors.api && (
-                <div className="p-2 bg-red-50 text-red-700 rounded-md border border-red-200 text-sm">
-                  {errors.api}
-                </div>
-              )}
-              
-              {/* Business Name */}
-              <div>
-                <label htmlFor="business-name" className="block text-xs font-medium text-gray-700 mb-1">
-                  Business Name*
-                </label>
-                <input
-                  type="text"
-                  id="business-name"
-                  value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
-                  placeholder="Enter your business name"
-                  className={`w-full p-2 border ${errors.businessName ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
-                />
-                {errors.businessName && <p className="mt-1 text-xs text-red-600">{errors.businessName}</p>}
-              </div>
-
-              {/* Business Address */}
-              <div>
-                <label htmlFor="business-address" className="block text-xs font-medium text-gray-700 mb-1">
-                  Business Address*
-                </label>
-                <div className="space-y-2">
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handleGetLocation}
-                      disabled={isLoadingLocation}
-                      className="px-3 py-1.5 bg-primary text-white text-xs rounded-md hover:bg-primary-dark disabled:opacity-50 flex items-center gap-1"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      {isLoadingLocation ? 'Getting Location...' : 'Get Current Location'}
-                    </button>
-                  </div>
-                  <textarea
-                    id="business-address"
-                    value={businessAddress}
-                    onChange={(e) => setBusinessAddress(e.target.value)}
-                    placeholder="Enter your business address"
-                    rows="3"
-                    className={`w-full p-2 border ${errors.businessAddress ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
-                  />
-                </div>
-                {errors.businessAddress && <p className="mt-1 text-xs text-red-600">{errors.businessAddress}</p>}
-                {errors.location && <p className="mt-1 text-xs text-red-600">{errors.location}</p>}
-              </div>
-
-              {/* Pincode */}
-              <div>
-                <label htmlFor="pincode" className="block text-xs font-medium text-gray-700 mb-1">
-                  Pincode*
-                </label>
-                <input
-                  type="text"
-                  id="pincode"
-                  value={pincode}
-                  onChange={(e) => setPincode(e.target.value)}
-                  placeholder="Enter your 6-digit pincode"
-                  className={`w-full p-2 border ${errors.pincode ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
-                  maxLength="6"
-                />
-                {errors.pincode && <p className="mt-1 text-xs text-red-600">{errors.pincode}</p>}
-              </div>
-
-              {/* Document Type Selection */}
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-2">
-                  Business Identification*
-                </label>
-                <div className="flex space-x-4">
-                  <div className="flex items-center">
-                    <input
-                      id="pan"
-                      type="radio"
-                      name="document-type"
-                      className="w-3.5 h-3.5 text-primary border-gray-300 focus:ring-primary"
-                      checked={documentType === "pan"}
-                      onChange={() => {
-                        setDocumentType("pan");
-                        setDocumentNumber("");
-                      }}
-                    />
-                    <label htmlFor="pan" className="ml-2 text-xs text-gray-700">
-                      PAN Number
-                    </label>
-                  </div>
-                  <div className="flex items-center">
-                    <input
-                      id="gst"
-                      type="radio"
-                      name="document-type"
-                      className="w-3.5 h-3.5 text-primary border-gray-300 focus:ring-primary"
-                      checked={documentType === "gst"}
-                      onChange={() => {
-                        setDocumentType("gst");
-                        setDocumentNumber("");
-                      }}
-                    />
-                    <label htmlFor="gst" className="ml-2 text-xs text-gray-700">
-                      GST Number
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* Document Number */}
-              <div>
-                <label htmlFor="document-number" className="block text-xs font-medium text-gray-700 mb-1">
-                  {documentType === "pan" ? "PAN Number*" : "GST Number*"}
-                </label>
-                <input
-                  type="text"
-                  id="document-number"
-                  value={documentNumber}
-                  onChange={(e) => setDocumentNumber(e.target.value.toUpperCase())}
-                  placeholder={documentType === "pan" ? "Enter 10-character PAN" : "Enter 15-character GST number"}
-                  className={`w-full p-2 border ${errors.documentNumber ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent text-sm`}
-                  maxLength={documentType === "pan" ? 10 : 15}
-                />
-                {errors.documentNumber && <p className="mt-1 text-xs text-red-600">{errors.documentNumber}</p>}
-              </div>
-            </div>
-
-            {/* Continue Button */}
-            <div className="flex justify-between mt-6">
-              <Link href="/onboarding" className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 text-sm hover:bg-gray-50">
-                Back
-              </Link>
-              <button 
-                className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-md text-sm"
-                onClick={handleContinue}
-                disabled={isLoading}
-              >
-                {isLoading ? 'Processing...' : 'Continue'}
+          <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium text-gray-800">Shop or warehouse address *</p>
+              <button type="button" onClick={useMyLocation} disabled={Boolean(busy)} className="inline-flex items-center gap-1.5 rounded-lg bg-primary !px-3 !py-1.5 text-xs font-medium text-white hover:bg-primary-dark disabled:opacity-60">
+                {busy === 'gps' ? <Spinner size={14} className="text-white" /> : (
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                    <circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" fill="currentColor" /><path strokeLinecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+                  </svg>
+                )}
+                {busy === 'gps' ? 'Finding you…' : 'Use my current location'}
               </button>
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* Right Section - Info */}
-      <div className="hidden md:block md:w-2/5 bg-primary-light">
-        <div className="h-full flex flex-col justify-center items-center p-6">
-          <div className="max-w-md">
-            <h2 className="text-lg font-semibold text-gray-800 mb-4">Business Verification</h2>
-            
-            <div className="space-y-4">
-              <div className="bg-white rounded-lg p-3 shadow-sm">
-                <h3 className="text-sm font-medium text-gray-800 mb-2">Why we need your business details</h3>
-                <p className="text-xs text-gray-600 mb-2">Your business information helps us verify your identity and provide a secure selling environment on Oykloom.</p>
-                <ul className="space-y-1 text-xs text-gray-600 list-disc list-inside">
-                  <li>All information is securely stored</li>
-                  <li>Verification is usually completed within 24 hours</li>
-                  <li>Speeds up your onboarding process</li>
-                  <li>Required for legal compliance</li>
-                </ul>
+            <Field id="business-address" label="Address" error={errors.address} hint="Shop number, building, street, area, city">
+              <textarea id="business-address" value={form.address} onChange={(e) => set({ address: e.target.value })} rows={3} maxLength={400} autoComplete="street-address" className={inputClass(errors.address)} />
+            </Field>
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <div className="w-40">
+                <Field id="pincode" label="Pincode" error={errors.pincode}>
+                  <input id="pincode" type="text" inputMode="numeric" value={form.pincode} onChange={(e) => set({ pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })} autoComplete="postal-code" className={inputClass(errors.pincode)} />
+                </Field>
               </div>
-
-              <div className="bg-white rounded-lg p-3 shadow-sm">
-                <h3 className="text-sm font-medium text-gray-800 mb-2">PAN vs GST Number</h3>
-                <p className="text-xs text-gray-600 mb-2">Choose the appropriate identifier for your business type:</p>
-                <ul className="space-y-1 text-xs text-gray-600 list-disc list-inside">
-                  <li>PAN: For individual sellers or non-registered businesses</li>
-                  <li>GST: For businesses registered under GST with annual turnover above threshold</li>
-                </ul>
-              </div>
-              
-              <div className="flex justify-center mt-4">
-                <Image 
-                  src="/business-verification.png" 
-                  alt="Business verification" 
-                  width={250} 
-                  height={200}
-                  className="object-contain"
-                />
-              </div>
+              <button type="button" onClick={findOnMap} disabled={Boolean(busy) || (form.address.trim().length < 5 && form.pincode.length !== 6)} className="mb-px inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white !px-3 !py-2 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-60">
+                {busy === 'find' && <Spinner size={14} />}
+                {busy === 'find' ? 'Looking…' : 'Find this address on the map'}
+              </button>
             </div>
+
+            {placeNote && (
+              <p className={`mt-3 rounded-lg border px-3 py-2 text-xs ${tone[placeNote.tone]}`} role="status">
+                {placeNote.text}
+                {placeNote.offer?.line && (
+                  <button type="button" onClick={() => { fillFromMap(placeNote.offer); setPlaceNote({ tone: 'ok', text: 'Add your shop number or building at the start.' }); }} className="ml-1.5 !p-0 font-medium underline">Use this address</button>
+                )}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-gray-500">
+              {point ? (
+                <>
+                  Map point set{point.from === 'gps' && point.accuracy ? ` (to about ${point.accuracy} m)` : ''}.{' '}
+                  <a href={`https://www.google.com/maps?q=${point.latitude},${point.longitude}`} target="_blank" rel="noreferrer" className="font-medium text-primary underline">See it on the map</a>
+                </>
+              ) : 'No map point yet. If you skip it, we look it up from the address.'}
+            </p>
+          </div>
+
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium text-gray-700">Business identification *</legend>
+            <div className="mb-2 flex gap-5">
+              {[['pan', 'PAN'], ['gst', 'GSTIN']].map(([id, label]) => (
+                <label key={id} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+                  <input type="radio" name="id-type" checked={form.idType === id} onChange={() => set({ idType: id, idNumber: '' })} className="h-4 w-4 accent-primary" />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <Field id="id-number" label={form.idType === 'pan' ? 'PAN' : 'GSTIN'} error={errors.idNumber} hint={form.idType === 'pan' ? '10 characters, as on the PAN card' : '15 characters, as on the GST certificate'}>
+              <input id="id-number" type="text" value={form.idNumber} onChange={(e) => set({ idNumber: e.target.value.toUpperCase().replace(/\s+/g, '') })} maxLength={form.idType === 'pan' ? 10 : 15} autoComplete="off" spellCheck={false} className={`${inputClass(errors.idNumber)} font-mono tracking-wide`} />
+            </Field>
+          </fieldset>
+
+          <div className="flex justify-between pt-2">
+            <Link href="/store-manage" className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Finish later</Link>
+            <button type="button" onClick={save} disabled={Boolean(busy)} className="inline-flex items-center gap-2 rounded-lg bg-primary !px-5 !py-2 text-sm font-medium text-white hover:bg-primary-dark disabled:opacity-60">
+              {busy === 'save' && <Spinner size={14} className="text-white" />}
+              {busy === 'save' ? 'Saving…' : 'Save and continue'}
+            </button>
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </OnboardingShell>
   );
-} 
+}

@@ -12,7 +12,7 @@ import productApi from '../_components/api';
 import ProductDetailsModal from '../_components/ProductDetailsModal';
 import QuickInventoryModal from '../_components/QuickInventoryModal';
 import {
-  TABS, STATUS, StatusBadge, StockBadge, PriceCell, btn, fmtDate, canArchive, canSubmit, canDelete,
+  TABS, STATUS, StatusBadge, StockBadge, PriceCell, btn, fmtDate, canArchive, canSubmit, canDelete, liveAt, tipOf,
 } from '../_components/productUi';
 
 const PAGE_SIZE = 20;
@@ -382,7 +382,14 @@ export default function ProductListing() {
                     {!p.complete && <div className="mt-1 text-[11px] text-yellow-700">Details missing</div>}
                     {p.complete && p.status === 'in-review' && p.review?.state && (
                       <div className="mt-1 max-w-[12rem] text-[11px] text-gray-600">
-                        {{ checking: 'Checking now…', seller: 'Goes live when your seller account is approved', team: 'Oykloom’s team is taking a look' }[p.review.state] || ''}
+                        {p.review.state === 'scheduled' && p.review.live_at
+                          ? `Checked. Goes live ${liveAt(p.review.live_at)}`
+                          : { checking: 'Checking now…', seller: 'Goes live when your seller account is approved', team: 'Oykloom’s team is taking a look' }[p.review.state] || ''}
+                      </div>
+                    )}
+                    {p.status === 'published' && p.review?.warnings?.length > 0 && (
+                      <div className="mt-1 max-w-[12rem] text-[11px] text-amber-800" title={p.review.warnings.map((w) => w.text).join('\n')}>
+                        {tipOf(p.review.warnings)}
                       </div>
                     )}
                     {p.status === 'varification_failed' && p.review?.reasons?.length > 0 && (
