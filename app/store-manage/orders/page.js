@@ -66,6 +66,7 @@ function transformOrder(order) {
     driver: order.extra?.delivery?.driver || null,
     rejectReason: order.cancellation?.reason || order.extra?.reject_reason || null,
     cancelledBy: order.cancellation?.by || null,
+    undelivered: order.extra?.delivery?.undelivered || null, // the driver could not hand it over
     dispatchBy: order.dispatch_by || null,
     autoCancelAt: order.auto_cancel_at || null,
     tracking: order.tracking?.tracking_id ? order.tracking : null,

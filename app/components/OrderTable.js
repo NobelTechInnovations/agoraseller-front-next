@@ -379,6 +379,13 @@ export default function OrderTable({ orders, refreshOrders }) {
                   </p>
                 </div>
               )}
+              {selectedOrder.undelivered && selectedOrder.status === 'rto_return' && (
+                <div className="px-6 pt-4">
+                  <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    Not delivered: {selectedOrder.undelivered.text}. The driver brings it back to you, and its stock is on sale again.
+                  </p>
+                </div>
+              )}
 
               {/* Products Section */}
               <div className="px-6 py-4">
