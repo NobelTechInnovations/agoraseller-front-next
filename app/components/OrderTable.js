@@ -7,6 +7,7 @@ import DeliveryTypeBadge from './delivery/DeliveryTypeBadge';
 import { Spinner } from './ui/Loader';
 import { apiError } from '../utils/apiError';
 import { SlaBadge, EarningsCard, TrackingCard, ReturnCard, ActionDialog } from './orders/OrderExtras';
+import ReviewRequestCard from './orders/ReviewRequestCard';
 
 // Order status → what the seller reads.
 const STATUS_LABEL = {
@@ -399,6 +400,8 @@ export default function OrderTable({ orders, refreshOrders }) {
                 </div>
               </div>
 
+              <ReviewRequestCard order={selectedOrder} />
+
               {/* Bill Details */}
               <div className="px-6 py-4">
                 <h3 className="text-xs font-medium text-gray-500 mb-4">BILL DETAILS</h3>
@@ -438,8 +441,23 @@ export default function OrderTable({ orders, refreshOrders }) {
                     <Icon icon="mdi:map-marker-outline" className="text-gray-400 mt-1" width="18" />
                     <div>
                       <p className="text-sm font-medium text-gray-800">{selectedOrder.customer.name}</p>
-                      <p className="text-xs text-gray-500 mt-1">{selectedOrder.customer.phone}</p>
-                      <p className="text-xs text-gray-500 mt-1">{selectedOrder.customer.address}</p>
+                      {selectedOrder.customer.shared === 'shipping' ? (
+                        <>
+                          {selectedOrder.customer.phone && <p className="text-xs text-gray-500 mt-1">{selectedOrder.customer.phone}</p>}
+                          <p className="text-xs text-gray-500 mt-1">{selectedOrder.customer.address}</p>
+                          <p className="text-[11px] text-gray-400 mt-2">Use these details only to ship this order or collect the return.</p>
+                        </>
+                      ) : (
+                        <>
+                          {selectedOrder.customer.pincode && <p className="text-xs text-gray-500 mt-1">PIN {selectedOrder.customer.pincode}</p>}
+                          <p className="text-[11px] text-gray-400 mt-2">
+                            {selectedOrder.deliveryType === 'standard'
+                              ? 'The address and phone show while you ship the order or collect a return.'
+                              : 'Oykloom delivers same-day orders, so the address and phone stay private.'}
+                            {' '}To talk to the buyer, reply to their complaint in Buyer complaints.
+                          </p>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

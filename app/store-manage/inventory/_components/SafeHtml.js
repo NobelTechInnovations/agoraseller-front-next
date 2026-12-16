@@ -4,12 +4,12 @@ import { createElement, Fragment } from 'react';
 // matches the product page exactly. Change both together (only the link colour differs).
 
 /*
- * The seller's own HTML section ("From the seller" on the product page),
- * rebuilt from an allow-list instead of being handed to the browser:
+ * The seller's own HTML ("From the seller" and the Product story on the
+ * product page), rebuilt from an allow-list instead of being handed to the browser:
  *  - layout and formatting tags only; script, style, iframe, svg, media and
  *    form fields are dropped, most of them with their content;
- *  - no style, id, event or data attributes. Four class names map to fixed
- *    layouts (cols-2, cols-3, center, note); any other class is ignored;
+ *  - no style, id, event or data attributes. A few class names map to fixed
+ *    layouts (cols-2, cols-3, center, note, story-*); any other class is ignored;
  *  - images must be https and load lazily without a referrer; links may be
  *    http(s), mailto or a path on this site, and external ones open in a new
  *    tab with rel="nofollow noopener noreferrer ugc";
@@ -52,12 +52,16 @@ const TAG_CLASS = {
   a: 'font-medium text-blue-700 underline underline-offset-2 hover:no-underline',
   hr: 'my-6 border-gray-200',
 };
-// The only class names a seller can use.
+// The only class names a seller can use (the Product story editor adds the story-* ones;
+// seller-service's services/catalog/productStory.js allows exactly these).
 const LAYOUT_CLASS = {
   'cols-2': 'my-4 grid gap-4 sm:grid-cols-2 sm:items-center',
   'cols-3': 'my-4 grid gap-3 sm:grid-cols-3 [&>*]:rounded-lg [&>*]:border [&>*]:border-gray-200 [&>*]:bg-gray-50/60 [&>*]:p-4',
   center: 'text-center',
   note: 'my-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900',
+  'story-banner': 'my-4 overflow-hidden rounded-xl first:mt-0 [&_img]:w-full [&_img]:rounded-none [&_img]:object-cover',
+  'story-split': 'my-6 grid items-center gap-5 first:mt-0 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]',
+  'story-caption': 'mt-1.5 text-center text-xs text-gray-500',
 };
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
@@ -77,10 +81,13 @@ function safeHref(raw) {
   } catch { /* not a URL */ }
   return null;
 }
+// Local test servers serve photos over http: allowed only in a development build.
+const DEV_HOSTS = new Set(['localhost', '127.0.0.1']);
 function safeImageSrc(raw) {
   try {
     const u = new URL(decode(raw).trim());
-    return u.protocol === 'https:' ? u.href : null;
+    if (u.protocol === 'https:') return u.href;
+    return u.protocol === 'http:' && process.env.NODE_ENV !== 'production' && DEV_HOSTS.has(u.hostname) ? u.href : null;
   } catch {
     return null;
   }

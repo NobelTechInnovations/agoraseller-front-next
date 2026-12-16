@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { HiHome } from 'react-icons/hi';
 import { BsListTask, BsBox, BsPlusCircle } from 'react-icons/bs';
-import { MdInventory2, MdPayments, MdWarehouse, MdInsights, MdMyLocation, MdStorefront } from 'react-icons/md';
+import { MdInventory2, MdPayments, MdWarehouse, MdInsights, MdMyLocation, MdStorefront, MdRateReview } from 'react-icons/md';
 import { addProductHref } from '../../utils/sellerLinks';
 import { IoStatsChart } from 'react-icons/io5';
 import { RiAdvertisementLine } from 'react-icons/ri';
@@ -18,6 +18,7 @@ import { FaHandshake } from 'react-icons/fa';
 const PREFIXES = [
   ['shop', '/store-manage/shop'],
   ['orders', '/store-manage/orders'],
+  ['reviews', '/store-manage/reviews'],
   ['insights', '/store-manage/analytics'],
   ['payments', '/store-manage/payments'],
   ['returns', '/store-manage/returns'],
@@ -36,6 +37,7 @@ export function activeMenu(pathname, tab) {
   if (p === '/store-manage/inventory/listing' || p.startsWith('/store-manage/inventory/listing/')) return { item: 'listings', sub: 'all' };
   if (/^\/store-manage\/inventory\/[^/]+\/(add|edit)(\/|$)/.test(p)) return { item: 'listings', sub: /\/add(\/|$)/.test(p) ? 'add' : null };
   if (p === '/store-manage/inventory' || p.startsWith('/store-manage/inventory/')) return { item: 'inventory', sub: null };
+  if (p === '/store-manage/support/complaints' || p.startsWith('/store-manage/support/complaints/')) return { item: 'partner', sub: 'complaints' };
   for (const [item, prefix] of PREFIXES) {
     if (p === prefix || p.startsWith(`${prefix}/`)) return { item, sub: item === 'partner' ? 'support' : null };
   }
@@ -65,6 +67,7 @@ const Sidebar = () => {
     { key: 'shop', name: 'My Shop', href: '/store-manage/shop', icon: MdStorefront },
     { key: 'inventory', name: 'Inventory', href: '/store-manage/inventory', icon: MdInventory2 },
     { key: 'orders', name: 'Orders', href: '/store-manage/orders', icon: BsBox },
+    { key: 'reviews', name: 'Reviews', href: '/store-manage/reviews', icon: MdRateReview },
     // Same-day delivery circle around the store (profile → Delivery Area tab)
     { key: 'delivery', name: 'Delivery Area', href: '/store-manage/profile?tab=delivery', icon: MdMyLocation },
     { key: 'insights', name: 'Insights', href: '/store-manage/analytics', icon: MdInsights },
@@ -78,6 +81,7 @@ const Sidebar = () => {
       icon: FaHandshake,
       subMenu: [
         { key: 'support', name: 'Support', href: '/store-manage/support' },
+        { key: 'complaints', name: 'Buyer complaints', href: '/store-manage/support/complaints' },
         { key: 'warehouse', name: 'Warehouse', href: '/store-manage/profile?tab=warehouse', icon: MdWarehouse },
       ],
     },

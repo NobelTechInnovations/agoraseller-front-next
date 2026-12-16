@@ -157,7 +157,7 @@ function Section({ title, hint, children, right }) {
 const Err = ({ children }) => (children ? <p data-field-error className="mt-1 text-sm text-red-600">{children}</p> : null);
 
 export default function EditProductPage({ params }) {
-  const { productId } = use(params);
+  const { productId, sellerid } = use(params);
 
   const [base, setBase] = useState(null);
   const [details, setDetails] = useState(null);
@@ -565,11 +565,16 @@ export default function EditProductPage({ params }) {
 
   return (
     <div className="mx-auto max-w-7xl p-6" ref={topRef}>
-      <nav className="mb-3 text-sm text-gray-500" aria-label="Breadcrumb">
-        <Link href={LISTINGS} className="hover:text-primary hover:underline">Listings</Link>
-        <span className="mx-2">›</span>
-        <span className="text-gray-800">Edit product</span>
-      </nav>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <nav className="text-sm text-gray-500" aria-label="Breadcrumb">
+          <Link href={LISTINGS} className="hover:text-primary hover:underline">Listings</Link>
+          <span className="mx-2">›</span>
+          <span className="text-gray-800">Edit product</span>
+        </nav>
+        <Link href={`/store-manage/inventory/${sellerid}/story/${productId}`} className={btn.secondary}>
+          <Icon icon="mdi:image-text" width="16" aria-hidden="true" /> Product story
+        </Link>
+      </div>
 
       <div className="mb-4">
         <span className="text-md font-bold">Category</span>

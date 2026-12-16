@@ -1,0 +1,38 @@
+/* The Product story editor: close to how the product page shows each block
+   (the Preview tab shows it exactly), with dashed outlines on layout cells
+   so sellers can see where to type. */
+.editor:empty::before {
+  content: attr(data-placeholder);
+  color: #9ca3af;
+  pointer-events: none;
+}
+.editor h2 { margin: 1.25rem 0 0.5rem; font-size: 1.25rem; font-weight: 600; color: #111827; }
+.editor h3 { margin: 1rem 0 0.4rem; font-size: 1.0625rem; font-weight: 600; color: #111827; }
+.editor h4 { margin: 0.75rem 0 0.3rem; font-size: 0.95rem; font-weight: 600; color: #111827; }
+.editor > :first-child { margin-top: 0; }
+.editor p { margin: 0.5rem 0; }
+.editor ul { margin: 0.5rem 0; padding-left: 1.5rem; list-style: disc; }
+.editor ol { margin: 0.5rem 0; padding-left: 1.5rem; list-style: decimal; }
+.editor blockquote { margin: 0.75rem 0; border-left: 3px solid var(--primary); padding-left: 0.75rem; color: #4b5563; }
+.editor a { color: #1d4ed8; text-decoration: underline; }
+.editor img { max-width: 100%; height: auto; border-radius: 0.5rem; }
+.editor hr { margin: 1rem 0; border-color: #e5e7eb; }
+.editor figure { margin: 1rem 0; }
+.editor table { width: 100%; margin: 0.75rem 0; border-collapse: collapse; font-size: 0.875rem; }
+.editor th,
+.editor td { border: 1px solid #e5e7eb; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.editor th { background: #f9fafb; font-weight: 600; }
+
+.editor :global(.cols-2),
+.editor :global(.cols-3) { display: grid; gap: 1rem; margin: 1rem 0; }
+.editor :global(.cols-2) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.editor :global(.cols-3) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.editor :global(.cols-3) > * { border: 1px solid #e5e7eb; border-radius: 0.5rem; background: #f9fafb; padding: 0.75rem; }
+.editor :global(.story-split) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem; align-items: center; margin: 1.5rem 0; }
+.editor :global(.cols-2) > *,
+.editor :global(.story-split) > * { outline: 1px dashed #d1d5db; outline-offset: 4px; border-radius: 4px; }
+.editor :global(.center) { text-align: center; }
+.editor :global(.note) { margin: 1rem 0; border: 1px solid #fde68a; border-radius: 0.5rem; background: #fffbeb; padding: 0.75rem 1rem; color: #78350f; }
+.editor :global(.story-banner) { margin: 1rem 0; }
+.editor :global(.story-banner) img { width: 100%; border-radius: 0.75rem; object-fit: cover; }
+.editor :global(.story-caption) { margin-top: 0.35rem; text-align: center; font-size: 0.75rem; color: #6b7280; }

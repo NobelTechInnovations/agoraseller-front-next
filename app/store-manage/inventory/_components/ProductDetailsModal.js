@@ -96,6 +96,7 @@ export default function ProductDetailsModal({ productId, editHref, onClose, onQu
       {hasDetails && (
         <button type="button" className={btn.secondary} onClick={() => onQuickEdit(product)}>Update price &amp; stock</button>
       )}
+      <Link href={editHref.replace('/edit/', '/story/')} className={btn.secondary}>Product story</Link>
       <Link href={editHref} className={btn.primary}>Edit product</Link>
     </>
   ) : null;

@@ -81,11 +81,15 @@ function transformOrder(order) {
       image: item.product_instance?.image || '',
     })),
     items: order.total_item,
+    // The server shares the address and phone only while you ship a standard
+    // order or arrange a return pickup (`shared: 'shipping'`); otherwise the
+    // first name, last initial and PIN (`shared: 'limited'`).
     customer: {
-      name: c.name || order.customer_email || 'Customer',
+      name: c.name || 'Buyer',
       phone: c.phone || '',
       address: c.address ? `${c.address}${c.pincode ? ` - ${c.pincode}` : ''}` : '',
       pincode: c.pincode || '',
+      shared: c.shared || (c.address ? 'shipping' : 'limited'),
     },
     subtotal: money(order.sub_total_amount),
     shipping: money(order.shipping),

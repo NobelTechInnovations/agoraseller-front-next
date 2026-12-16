@@ -62,6 +62,7 @@ function RowMenu({ product, onView, onQuickEdit, onStatus, onDelete, href }) {
         <div role="menu" className="absolute right-0 z-20 mt-1 w-52 overflow-hidden rounded-md border border-gray-200 bg-white py-1 shadow-lg">
           <button type="button" role="menuitem" className={item} onClick={run(onView)}>View details</button>
           <Link role="menuitem" href={href} className={item} onClick={() => setOpen(false)}>Edit product</Link>
+          <Link role="menuitem" href={href.replace('/edit/', '/story/')} className={item} onClick={() => setOpen(false)}>Product story</Link>
           {product.complete && (
             <button type="button" role="menuitem" className={item} onClick={run(onQuickEdit)}>Update price &amp; stock</button>
           )}
