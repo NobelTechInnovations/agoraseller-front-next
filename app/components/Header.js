@@ -25,7 +25,6 @@ export default function Header({ onLoginClick }) {
             {/* <Link href="/learn" className="text-white/90 hover:text-white transition-colors">Learn</Link> */}
             <Link href="/fees" className="text-white/90 hover:text-white transition-colors">Fees & Commission</Link>
             {/* <Link href="/grow" className="text-white/90 hover:text-white transition-colors">Grow with Us</Link> */}
-            <Link href="/success-stories" className="text-white/90 hover:text-white transition-colors">Success Stories</Link>
           </nav>
         </div>
         <div className="flex items-center space-x-4">

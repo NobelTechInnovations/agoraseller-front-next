@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
 import { Spinner } from '../ui/Loader';
+import axiosInstance from '../../utils/axios';
 
-// Same numbers as the marketplace policy (packages/events policy.js); the
-// server computes the real charge, these only preview it.
+// Shown until the live numbers arrive (GET /v1/seller/fees/schedule, which staff change in
+// Admin ▸ Settings ▸ Fees). The server computes the real charge; these only preview it.
 const GST = 0.18;
 const CANCEL_FEE_RATE = 0.013;
 const LATE_FEE_RATE = 0.0013;
@@ -16,11 +17,34 @@ const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractio
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const pct = (r) => `${round2(r * 100)}%`;
 
-/** Charge preview: rate × order value + 18% GST on it. */
-export function feePreview(orderValue, rate) {
+/** Charge preview: rate × order value + GST on it. */
+export function feePreview(orderValue, rate, gstRate = GST) {
   const amount = round2(orderValue * rate);
-  const gst = round2(amount * GST);
+  const gst = round2(amount * gstRate);
   return { amount, gst, total: round2(amount + gst) };
+}
+
+let liveRates = null;
+/** The cancellation fee and GST rate staff set now; the defaults above until they load (once per visit). */
+function useFeeRates() {
+  const [rates, setRates] = useState(liveRates || { cancel: CANCEL_FEE_RATE, gst: GST });
+  useEffect(() => {
+    if (liveRates) return undefined;
+    let here = true;
+    axiosInstance
+      .get('/v1/seller/fees/schedule')
+      .then((r) => {
+        const d = r.data?.data || {};
+        if (typeof d.seller_cancel_fee_rate !== 'number') return;
+        liveRates = { cancel: d.seller_cancel_fee_rate, gst: typeof d.gst_rate === 'number' ? d.gst_rate : GST };
+        if (here) setRates(liveRates);
+      })
+      .catch(() => {});
+    return () => {
+      here = false;
+    };
+  }, []);
+  return rates;
 }
 
 function useNow(everyMs = 30000) {
@@ -188,6 +212,7 @@ export function ActionDialog({ kind, order, busy, onSubmit, onClose }) {
   const [error, setError] = useState('');
   const firstRef = useRef(null);
   const copy = COPY[kind];
+  const rates = useFeeRates();
 
   useEffect(() => {
     firstRef.current?.focus();
@@ -197,7 +222,7 @@ export function ActionDialog({ kind, order, busy, onSubmit, onClose }) {
   }, [busy, onClose]);
 
   if (!copy) return null;
-  const fee = copy.fee ? feePreview(order.subtotalValue || 0, CANCEL_FEE_RATE) : null;
+  const fee = copy.fee ? feePreview(order.subtotalValue || 0, rates.cancel, rates.gst) : null;
 
   const submit = (e) => {
     e.preventDefault();
@@ -285,7 +310,7 @@ export function ActionDialog({ kind, order, busy, onSubmit, onClose }) {
           <p className="mt-4 flex gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
             <Icon icon="mdi:alert-outline" width="16" className="shrink-0" aria-hidden="true" />
             <span>
-              A cancellation fee of {pct(CANCEL_FEE_RATE)} of the order value + 18% GST
+              A cancellation fee of {pct(rates.cancel)} of the order value + {pct(rates.gst)} GST
               (<b>{inr(fee.total)}</b>) is taken from your next payout.
             </span>
           </p>

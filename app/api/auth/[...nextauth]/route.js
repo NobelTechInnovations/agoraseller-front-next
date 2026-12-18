@@ -26,12 +26,28 @@ const handler = NextAuth({
         phone: { label: "Phone", type: "text", required: false },
         otp: { label: "OTP", type: "text", required: false },
         auth: { label: "Auth Type", type: "text", required: false }, // Just for internal check
+        google: { label: "Google link", type: "text", required: false }, // a first Google sign-in, linked by this code
+        token: { label: "Seller token", type: "text", required: false }, // "Continue with Google" for a linked account
       },
       async authorize(credentials) {
         try {
           // Sellers only (phone + OTP). Staff sign in on the admin panel's own domain.
+          // "Continue with Google" for an account already linked: the seller service gave a token;
+          // it becomes a session only if the seller service accepts it.
+          if (credentials.auth === 'seller-token') {
+            const check = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/v1/seller/accounts/review`, { headers: { Authorization: `Bearer ${credentials.token}` } });
+            if (!check.ok) return null;
+            const decoded = parseJwt(credentials.token);
+            if (!decoded?.id) return null;
+            // The number, for pages that show it (Oyklane's connect page); the sign-in works without it.
+            const profile = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/v1/seller/accounts/profile`, { headers: { Authorization: `Bearer ${credentials.token}` } })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null);
+            const phone = profile?.data?.personal?.phone || null;
+            return { id: decoded.id, email: null, phone, role: decoded.role || "user", token: credentials.token, isNewUser: false };
+          }
           if (credentials.auth !== 'seller') return null;
-          const payload = { phone: credentials.phone, otp: credentials.otp };
+          const payload = { phone: credentials.phone, otp: credentials.otp, ...(credentials.google ? { google: credentials.google } : {}) };
           const apiURL = `${process.env.NEXT_PUBLIC_API_URL}/v1/seller/user/verify-otp`;
 
           const res = await fetch(apiURL, {

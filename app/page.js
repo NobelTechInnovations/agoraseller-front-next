@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { sendOTP, verifyOTP } from "./services/api";
 import { useRouter } from "next/navigation";
 import CryptoJS from "crypto-js";
@@ -23,40 +23,6 @@ export default function Home() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
   const [whatsappUpdates, setWhatsappUpdates] = useState(false);
-  const [currentTestimonial, setCurrentTestimonial] = useState(0);
-
-  // Array of testimonials
-  const testimonials = [
-    {
-      id: 1,
-      name: "Rajesh Kumar",
-      business: "Fashion Store",
-      image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-      text: "Joining Oykloom was the best business decision I made. My sales have increased by 300% in just 6 months!",
-    },
-    {
-      id: 2,
-      name: "Priya Sharma",
-      business: "Home Decor",
-      image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-      text: "The seller tools provided by Oykloom make managing my business so much easier. The payments are always on time.",
-    },
-    {
-      id: 3,
-      name: "Vikram Singh",
-      business: "Electronics",
-      image: "https://static-00.iconduck.com/assets.00/person-icon-512x483-d7q8hqj4.png",
-      text: "The reach that Oykloom provides is incredible. I&apos;m getting orders from places I never imagined I could sell to.",
-    },
-  ];
-
-  // Auto-rotate testimonials
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setCurrentTestimonial((prev) => (prev + 1) % testimonials.length);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [testimonials.length]);
 
   // Validate phone number (10-15 digits)
   const isValidPhone = (phone) => {
@@ -146,10 +112,10 @@ export default function Home() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-12 items-center">
               <div className="space-y-6">
                 <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold text-gray-900 leading-tight">
-                  Become a Seller on <span className="text-primary">Oykloom</span> and reach 50 Crore+ customers
+                  Become a Seller on <span className="text-primary">Oykloom</span> and reach buyers near you
                 </h1>
                 <p className="text-lg text-gray-600">
-                  Join India&apos;s fastest growing e-commerce platform and transform your business today.
+                  Sell to buyers in your area with same-day delivery by local drivers, and across India with standard delivery.
                 </p>
                 
                 <div className="flex flex-col sm:flex-row gap-4 pt-2">
@@ -250,7 +216,7 @@ export default function Home() {
                 </div>
                 <h3 className="text-xl font-bold text-gray-900 mb-4">Low Cost Selling</h3>
                 <p className="text-gray-600">
-                  Start selling online with minimal investment. No listing fees and competitive commission rates.
+                  No listing fees. The buyer pays delivery; you see the commission and fees on every order.
                 </p>
               </div>
               
@@ -260,7 +226,7 @@ export default function Home() {
                 </div>
                 <h3 className="text-xl font-bold text-gray-900 mb-4">Growth Opportunities</h3>
                 <p className="text-gray-600">
-                  Access to 50 Crore+ customers nationwide and exclusive marketing tools to boost your sales.
+                  Same-day orders from buyers near your shop, and standard delivery for buyers further away.
                 </p>
               </div>
               
@@ -330,61 +296,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Testimonials Section */}
-        <section className="py-20 bg-white">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center mb-16">
-              <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">Seller Success Stories</h2>
-              <p className="text-xl text-gray-600 max-w-3xl mx-auto">
-                Hear from sellers who transformed their business with Oykloom
-              </p>
-            </div>
-            
-            <div className="relative bg-primary-faint rounded-2xl p-8 md:p-12 shadow-lg overflow-hidden">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-primary/10 rounded-full -mr-20 -mt-20"></div>
-              <div className="absolute bottom-0 left-0 w-40 h-40 bg-primary/10 rounded-full -ml-20 -mb-20"></div>
-              
-              <div className="relative z-10">
-                <div key={testimonials[currentTestimonial].id} className="flex flex-col md:flex-row items-center md:items-start gap-8">
-                  <div className="w-24 h-24 md:w-32 md:h-32 rounded-full overflow-hidden flex-shrink-0 border-4 border-white shadow-lg">
-                    <img 
-                      src={testimonials[currentTestimonial].image || "https://placehold.co/150"}
-                      alt={testimonials[currentTestimonial].name}
-                      width={150}
-                      height={150}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <div className="mb-6 text-primary">
-                      {[...Array(5)].map((_, i) => (
-                        <span key={i} className="text-2xl">★</span>
-                      ))}
-                    </div>
-                    <blockquote className="text-xl md:text-2xl text-gray-700 italic mb-6">
-                      &ldquo;{testimonials[currentTestimonial].text}&rdquo;
-                    </blockquote>
-                    <div>
-                      <p className="text-lg font-bold text-gray-900">{testimonials[currentTestimonial].name}</p>
-                      <p className="text-gray-600">{testimonials[currentTestimonial].business}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="flex justify-center mt-10 space-x-2">
-                {testimonials.map((_, index) => (
-                  <button 
-                    key={index}
-                    onClick={() => setCurrentTestimonial(index)}
-                    className={`w-3 h-3 rounded-full ${currentTestimonial === index ? 'bg-primary' : 'bg-gray-300'}`}
-                    aria-label={`Go to testimonial ${index + 1}`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
         
         {/* More Features Section */}
         <section className="py-20 bg-gradient-to-b from-white to-primary-faint">
@@ -610,7 +521,7 @@ export default function Home() {
             <div>
               <h3 className="text-lg font-bold mb-4">Oykloom Seller</h3>
               <p className="text-gray-400 mb-4">
-                Your gateway to online selling success in India&apos;s fastest growing marketplace.
+                Sell to buyers near you, the same day, and across India.
               </p>
             </div>
             <div>
@@ -618,7 +529,6 @@ export default function Home() {
               <ul className="space-y-2">
                 <li><Link href="/fees" className="text-gray-400 hover:text-white transition-colors">Fees & Commissions</Link></li>
                 <li><Link href="/#how-it-works" className="text-gray-400 hover:text-white transition-colors">Learn to Sell</Link></li>
-                <li><Link href="/success-stories" className="text-gray-400 hover:text-white transition-colors">Success Stories</Link></li>
               </ul>
             </div>
             <div>

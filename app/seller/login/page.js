@@ -10,6 +10,20 @@ import { useSession, signIn, getSession } from "next-auth/react";
 import Logo from '../../components/brand/Logo';
 import { safeBackPath } from '../../utils/sessionExpiry';
 import { SELLER_TERMS_URL, PRIVACY_URL } from '../../utils/shopLinks';
+import axios from "axios";
+
+const API = process.env.NEXT_PUBLIC_API_URL;
+// "Continue with Google": the ticket and where to go after, kept in this tab while Google asks.
+const GOOGLE_KEY = 'oy.seller.google';
+
+const GoogleMark = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z" />
+    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z" />
+    <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88z" />
+    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A10.6 10.6 0 0 0 12 1 11 11 0 0 0 2.18 7.06L5.84 9.9C6.71 7.3 9.14 5.38 12 5.38z" />
+  </svg>
+);
 
 // A policy page on the shop's site, in a new tab; plain text when the shop URL isn't configured.
 function PolicyLink({ href, children }) {
@@ -29,6 +43,75 @@ export default function Home() {
   // Where to go after signing in (e.g. back from an expired login, or Oyklane's connect page).
   const [back, setBack] = useState(null);
   const [expired, setExpired] = useState(false);
+  const [googleOn, setGoogleOn] = useState(false);
+  // A Google account seen for the first time: linked to the number below once its code is right.
+  const [google, setGoogle] = useState(null);
+
+  useEffect(() => {
+    let here = true;
+    axios
+      .get(`${API}/v1/seller/user/google/config`)
+      .then((r) => here && setGoogleOn(r.data?.data?.enabled === true))
+      .catch(() => {});
+    return () => {
+      here = false;
+    };
+  }, []);
+
+  const startGoogle = async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const r = await axios.post(`${API}/v1/seller/user/google/start`, { target: 'web' });
+      const { url, ticket } = r.data.data;
+      sessionStorage.setItem(GOOGLE_KEY, JSON.stringify({ ticket, back }));
+      window.location.assign(url);
+    } catch (err) {
+      setError(err.response?.data?.message || "Google sign-in isn’t available right now. Use your mobile number.");
+      setLoading(false);
+    }
+  };
+
+  // Back from Google on /auth/google?code=…: signed in, or asked for the number once.
+  useEffect(() => {
+    if (window.location.pathname !== '/auth/google') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    let saved = {};
+    try {
+      saved = JSON.parse(sessionStorage.getItem(GOOGLE_KEY) || '{}');
+    } catch {
+      saved = {};
+    }
+    sessionStorage.removeItem(GOOGLE_KEY);
+    const after = safeBackPath(saved.back) || null;
+    setBack(after);
+    window.history.replaceState(null, '', '/seller/login');
+    if (!code || !saved.ticket) {
+      setError(params.get('error') || "Google sign-in didn’t complete. Please try again.");
+      return;
+    }
+    (async () => {
+      setVerifying(true);
+      try {
+        const r = await axios.post(`${API}/v1/seller/user/google/finish`, { code, ticket: saved.ticket });
+        const d = r.data.data;
+        if (d.token) {
+          const result = await signIn("credentials", { auth: "seller-token", token: d.token, redirect: false });
+          if (result?.ok) router.push(after || `/store-manage`);
+          else setError("Google sign-in didn’t work. Please try again.");
+          return;
+        }
+        setGoogle({ link: d.link, email: d.email });
+      } catch (err) {
+        setError(err.response?.data?.message || "Google sign-in didn’t work. Please try again.");
+      } finally {
+        setVerifying(false);
+      }
+    })();
+    // Once, on the page Google sent back to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setBack(safeBackPath(params.get('callbackUrl')));
@@ -91,6 +174,7 @@ export default function Home() {
         phone: phoneNumber,
         otp,
         auth: "seller",
+        ...(google ? { google: google.link } : {}),
         redirect: false,
       });
 
@@ -131,8 +215,10 @@ export default function Home() {
           </div>
           
           <div className="mb-8">
-            <h2 className="text-2xl font-semibold text-black">Welcome to Oykloom</h2>
-            <p className="text-gray-600 mt-1">Create your account to start selling</p>
+            <h2 className="text-2xl font-semibold text-black">{google ? 'Add your mobile number' : 'Welcome to Oykloom'}</h2>
+            <p className="text-gray-600 mt-1">
+              {google ? `Signed in with Google as ${google.email}. Add your number once: orders and payouts use it.` : 'Create your account to start selling'}
+            </p>
             {expired && (
               <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
                 You were signed out. Please sign in again.
@@ -215,6 +301,27 @@ export default function Home() {
               {verifying ? 'Verifying...' : 'Continue'}
             </button>
 
+            {googleOn && !google ? (
+              <>
+                <div className="flex items-center gap-3 text-xs text-gray-500" aria-hidden="true">
+                  <span className="h-px flex-1 bg-gray-200" />or<span className="h-px flex-1 bg-gray-200" />
+                </div>
+                <button
+                  type="button"
+                  onClick={startGoogle}
+                  disabled={loading || verifying}
+                  className="w-full p-2 border border-gray-300 bg-white hover:bg-gray-50 rounded-md font-medium text-sm text-gray-900 inline-flex items-center justify-center gap-2"
+                >
+                  <GoogleMark /> Continue with Google
+                </button>
+              </>
+            ) : null}
+            {google ? (
+              <button type="button" onClick={() => setGoogle(null)} className="text-sm font-medium text-primary hover:underline">
+                Use another way
+              </button>
+            ) : null}
+
             <p className="text-xs text-center text-gray-600">
               By clicking you agree to our{" "}
               <PolicyLink href={SELLER_TERMS_URL}>Seller terms</PolicyLink>
@@ -240,8 +347,8 @@ export default function Home() {
                 </svg>
               </div>
               <div>
-                <h3 className="font-semibold text-sm text-black">11 lakh+</h3>
-                <p className="text-xs text-gray-600">Suppliers are selling commission-free</p>
+                <h3 className="font-semibold text-sm text-black">No listing fees</h3>
+                <p className="text-xs text-gray-600">Commission and fees are shown on every order</p>
               </div>
             </div>
 
@@ -253,8 +360,8 @@ export default function Home() {
                 </svg>
               </div>
               <div>
-                <h3 className="font-semibold text-sm text-black">19000+</h3>
-                <p className="text-xs text-gray-600">Pincodes supported for delivery</p>
+                <h3 className="font-semibold text-sm text-black">Same-day delivery</h3>
+                <p className="text-xs text-gray-600">Local drivers take orders to buyers near your shop</p>
               </div>
             </div>
 
@@ -265,8 +372,8 @@ export default function Home() {
                 </svg>
               </div>
               <div>
-                <h3 className="font-semibold text-sm text-black">Crore of</h3>
-                <p className="text-xs text-gray-600">Customers buy across India</p>
+                <h3 className="font-semibold text-sm text-black">Buyers pay delivery</h3>
+                <p className="text-xs text-gray-600">You don’t pay for shipping your orders</p>
               </div>
             </div>
 
@@ -277,8 +384,8 @@ export default function Home() {
                 </svg>
               </div>
               <div>
-                <h3 className="font-semibold text-sm text-black">700+</h3>
-                <p className="text-xs text-gray-600">Categories to sell</p>
+                <h3 className="font-semibold text-sm text-black">Across India</h3>
+                <p className="text-xs text-gray-600">Standard delivery reaches buyers further away</p>
               </div>
             </div>
           </div>
