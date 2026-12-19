@@ -115,6 +115,18 @@ export default function SupportPage() {
 
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <Link href="/store-manage/support/chat" className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
+          <div className="flex items-center">
+            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center mr-3">
+              <span className="text-emerald-700 text-lg">💭</span>
+            </div>
+            <div>
+              <p className="text-sm text-gray-600">Chat with us</p>
+              <p className="text-xs text-gray-500 mt-0.5">Answers straight away</p>
+            </div>
+          </div>
+        </Link>
+
         <Link href="/store-manage/support/faqs" className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
           <div className="flex items-center">
             <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center mr-3">

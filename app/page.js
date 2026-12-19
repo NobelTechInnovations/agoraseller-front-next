@@ -45,7 +45,7 @@ export default function Home() {
         setOtpSent(true);
         setError("");
         // Auto-fill OTP if it exists in response
-        if (data.data?.otp) {
+        if (process.env.NODE_ENV !== 'production' && data.data?.otp) { // local test servers only
           setOtp(data.data.otp);
         }
       } else {
