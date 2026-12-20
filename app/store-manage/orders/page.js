@@ -95,6 +95,8 @@ function transformOrder(order) {
     subtotal: money(order.sub_total_amount),
     shipping: money(order.shipping),
     tax: money(order.tax),
+    // An Oykloom offer: the buyer pays less, the seller is still paid on the full price.
+    offer: order.extra?.offer?.amount > 0 ? money(order.extra.offer.amount) : null,
     total: money(order.final_amount),
   };
 }

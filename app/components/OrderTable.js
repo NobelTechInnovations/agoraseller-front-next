@@ -425,6 +425,12 @@ export default function OrderTable({ orders, refreshOrders }) {
                     <span className="text-gray-500">Taxes</span>
                     <span className="text-gray-800">{selectedOrder.tax}</span>
                   </div>
+                  {selectedOrder.offer && (
+                    <div className="flex justify-between gap-3 text-sm">
+                      <span className="text-gray-500">Oykloom offer (paid by Oykloom, not you)</span>
+                      <span className="whitespace-nowrap text-gray-800">− {selectedOrder.offer}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-500">Payment</span>
                     <span className="text-gray-800">{selectedOrder.payment === 'COD' ? 'Cash on delivery' : 'Prepaid'}</span>
