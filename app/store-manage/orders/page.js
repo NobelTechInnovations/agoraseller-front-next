@@ -63,6 +63,10 @@ function transformOrder(order) {
     status: order.status,
     deliveryType: order.delivery_type === 'standard' ? 'standard' : 'same_day',
     pickupCode: order.extra?.delivery?.store_otp || null,
+    // Not delivered: the store gives this code when the driver brings it back (22 Dec 2026).
+    returnCode: order.extra?.delivery?.return_otp || null,
+    returnedAt: order.extra?.delivery?.returned_at || null,
+    searchingAgain: Boolean(order.extra?.delivery?.searching_again),
     driver: order.extra?.delivery?.driver || null,
     rejectReason: order.cancellation?.reason || order.extra?.reject_reason || null,
     cancelledBy: order.cancellation?.by || null,
@@ -179,6 +183,8 @@ export default function OrdersPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
+  const [allFinished, setAllFinished] = useState(false); // also finished orders older than 60 days
+  const [window_, setWindow] = useState(null);
   const requestId = useRef(0);
 
   // Deep links: /store-manage/orders?tab=ready-to-ship&delivery=standard
@@ -197,12 +203,13 @@ export default function OrdersPage() {
     try {
       const session = await getSession();
       const response = await axiosInstance.get('/v1/seller/order/list', {
-        params: delivery === 'all' ? {} : { delivery_type: delivery },
+        params: { ...(delivery === 'all' ? {} : { delivery_type: delivery }), ...(allFinished ? { days: 3650 } : {}) },
         headers: session?.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {},
       });
       if (id !== requestId.current) return; // a newer request (filter change) won
       setOrdersData({ ...EMPTY, ...(response.data?.data || {}) });
       setSummary(response.data?.summary || null);
+      setWindow(response.data?.window || null);
       setUpdatedAt(new Date());
       setError(null);
     } catch (err) {
@@ -211,7 +218,7 @@ export default function OrdersPage() {
     } finally {
       if (id === requestId.current) { setLoading(false); setRefreshing(false); }
     }
-  }, [delivery]);
+  }, [delivery, allFinished]);
 
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
 
@@ -403,6 +410,14 @@ export default function OrdersPage() {
           </div>
         ) : (
           <OrderTable orders={rows} refreshOrders={() => fetchOrders({ silent: true })} />
+        )}
+        {!loading && window_ && (window_.older_finished > 0 || window_.capped) && !allFinished && (
+          <p className="px-2 py-3 text-center text-xs text-gray-500">
+            Finished orders (delivered, cancelled, returned) are shown from the last {window_.days} days.{' '}
+            <button type="button" onClick={() => setAllFinished(true)} className="text-primary hover:underline">
+              Show older orders{window_.older_finished > 0 ? ` (${window_.older_finished})` : ''}
+            </button>
+          </p>
         )}
       </div>
     </div>

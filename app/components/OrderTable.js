@@ -7,6 +7,7 @@ import DeliveryTypeBadge from './delivery/DeliveryTypeBadge';
 import { Spinner } from './ui/Loader';
 import { apiError } from '../utils/apiError';
 import { SlaBadge, EarningsCard, TrackingCard, ReturnCard, ActionDialog } from './orders/OrderExtras';
+import { returnActions, returnNow } from './orders/returnSteps';
 import ReviewRequestCard from './orders/ReviewRequestCard';
 
 // Order status → what the seller reads.
@@ -61,23 +62,26 @@ function ProductThumb({ src }) {
 }
 
 // Statuses with a next step or a waiting note (NextStep renders something).
+const labelOf = (order) => (order.status === 'return_rejected' && order.returnRequest?.decision === 'cancelled' ? 'Return cancelled' : STATUS_LABEL[order.status] || order.status);
 const OPEN_STATUSES = ['pending', 'payment_received', 'cod_confirmed', 'processing', 'ready_to_ship', 'ready_to_pickup', 'driver_accepted', 'out_for_delivery', 'shipped', 'return_requested', 'return_in_process'];
 // Actions that open the reason / tracking dialog first.
 const NEEDS_INPUT = ['reject', 'cancel', 'ship', 'reject_return'];
 
 /** The pickup code (6 digits) the seller gives the driver. */
-function PickupCode({ code, wide = false }) {
+function PickupCode({ code, wide = false, label = 'Pickup code', title = 'Give this code to the driver when they collect the order' }) {
   if (!code) return null;
   return (
     <span
-      title="Give this code to the driver when they collect the order"
+      title={title}
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded border border-dashed border-gray-400 bg-gray-50 px-2 py-0.5 text-gray-700 ${wide ? 'text-sm' : 'text-[11px]'}`}
     >
       <Icon icon="mdi:key-variant" width={wide ? 16 : 12} />
-      Pickup code <b className="font-mono tracking-widest text-gray-900">{code}</b>
+      {label} <b className="font-mono tracking-widest text-gray-900">{code}</b>
     </span>
   );
 }
+
+const RETURN_TITLE = 'Check the items when the driver brings them back, then give this code. Their stock goes back on sale then.';
 
 /** What the seller can do next, or where the order is waiting. */
 function NextStep({ order, busy, onAction, wide = false }) {
@@ -88,10 +92,10 @@ function NextStep({ order, busy, onAction, wide = false }) {
       {text}{pulse && <span className="ml-0.5 animate-pulse">…</span>}
     </span>
   );
-  const stack = (top, code) => (
+  const stack = (top, code, label, title) => (
     <span className={`flex ${wide ? 'flex-1 flex-col gap-2' : 'flex-col items-start gap-1'}`}>
       {top}
-      <PickupCode code={code} wide={wide} />
+      <PickupCode code={code} wide={wide} label={label} title={title} />
     </span>
   );
 
@@ -136,26 +140,31 @@ function NextStep({ order, busy, onAction, wide = false }) {
         </button>
       ) : note('Shipped');
     case 'return_requested':
-      return (
-        <>
-          <button type="button" onClick={() => onAction(order, 'approve_return')} disabled={busy} className={`${btn} bg-primary text-white hover:bg-primary-dark`}>
-            {busy && <Spinner size={12} className="text-white" />}Approve return
-          </button>
-          <button type="button" onClick={() => onAction(order, 'reject_return')} disabled={busy} className={`${btn} border border-red-300 text-red-700 hover:bg-red-50`}>
-            Reject
-          </button>
-        </>
-      );
     case 'return_in_process':
-      return (
-        <button type="button" onClick={() => onAction(order, 'receive_return')} disabled={busy} className={`${btn} bg-primary text-white hover:bg-primary-dark`}>
-          {busy && <Spinner size={12} className="text-white" />}Item received back
+    case 'returned':
+    case 'refunded': {
+      const now = returnNow(order.returnRequest);
+      const actions = returnActions(order.returnRequest, order.status);
+      if (!actions.length) return now && now.tone !== 'done' ? stack(note(now.title), now.code, 'Return code', RETURN_TITLE) : null;
+      return actions.map((a) => (
+        <button key={a.key} type="button" onClick={() => onAction(order, a.key)} disabled={busy} className={`${btn} ${a.main ? 'bg-primary text-white hover:bg-primary-dark' : 'border border-red-300 text-red-700 hover:bg-red-50'}`}>
+          {busy && a.main && <Spinner size={12} className="text-white" />}{a.label}
         </button>
-      );
+      ));
+    }
     case 'ready_to_pickup':
       return stack(note('Finding a driver', true), order.pickupCode);
     case 'driver_accepted':
+      if (order.searchingAgain || !order.driver) return stack(note('Finding a new driver', true), order.pickupCode);
       return stack(note(order.driver?.name ? `${order.driver.name} is on the way` : 'Driver is on the way'), order.pickupCode);
+    case 'rto_return':
+      if (order.returnedAt || !order.returnCode) return note(order.returnedAt ? 'Back at your store' : 'Coming back to you');
+      return (
+        <span className={`flex ${wide ? 'flex-1 flex-col gap-2' : 'flex-col items-start gap-1'}`}>
+          {note('Coming back to you', true)}
+          <PickupCode code={order.returnCode} wide={wide} label="Return code" title={RETURN_TITLE} />
+        </span>
+      );
     case 'out_for_delivery':
       return note('Out for delivery');
     default:
@@ -281,7 +290,7 @@ export default function OrderTable({ orders, refreshOrders }) {
                 <td className="p-2">
                   <div className="flex flex-col items-start gap-1">
                     <span className={`whitespace-nowrap px-2 py-1 border rounded text-xs ${STATUS_TONE[order.status] || 'bg-yellow-50 text-yellow-800 border-yellow-200'}`}>
-                      {STATUS_LABEL[order.status] || order.status}
+                      {labelOf(order)}
                     </span>
                     <SlaBadge order={order} />
                   </div>
@@ -328,7 +337,7 @@ export default function OrderTable({ orders, refreshOrders }) {
                     <div className="w-2 h-2 rounded-full bg-primary"></div>
                     <div>
                       <p className="text-sm font-medium text-gray-800">Order #{selectedOrder.id}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">{selectedOrder.date} · {STATUS_LABEL[selectedOrder.status] || selectedOrder.status}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">{selectedOrder.date} · {labelOf(selectedOrder)}</p>
                     </div>
                   </div>
                   <DeliveryTypeBadge type={selectedOrder.deliveryType} />
@@ -380,10 +389,21 @@ export default function OrderTable({ orders, refreshOrders }) {
                 </div>
               )}
               {selectedOrder.undelivered && selectedOrder.status === 'rto_return' && (
-                <div className="px-6 pt-4">
+                <div className="px-6 pt-4 space-y-3">
                   <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                    Not delivered: {selectedOrder.undelivered.text}. The driver brings it back to you, and its stock is on sale again.
+                    Not delivered: {selectedOrder.undelivered.text}.{' '}
+                    {selectedOrder.returnedAt
+                      ? 'It is back at your store and its stock is on sale again.'
+                      : selectedOrder.returnCode
+                        ? 'The driver brings it back to you. Check the items, then give the driver the return code below: its stock goes back on sale then.'
+                        : 'The driver brings it back to you, and its stock is on sale again.'}
                   </p>
+                  {selectedOrder.returnCode && !selectedOrder.returnedAt && (
+                    <div className="bg-white rounded p-4 shadow-sm">
+                      <p className="text-xs text-gray-500">Give this code to the driver when they hand the items back</p>
+                      <p className="mt-1 font-mono text-2xl font-semibold tracking-[0.3em] text-gray-900">{selectedOrder.returnCode}</p>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -478,7 +498,7 @@ export default function OrderTable({ orders, refreshOrders }) {
             </div>
 
             {/* Action Buttons */}
-            {OPEN_STATUSES.includes(selectedOrder.status) && (
+            {(OPEN_STATUSES.includes(selectedOrder.status) || returnActions(selectedOrder.returnRequest, selectedOrder.status).length > 0) && (
               <div className="px-6 py-4 bg-white shadow-[0_-1px_3px_rgba(0,0,0,0.05)] sticky bottom-0">
                 <div className="flex gap-3">
                   <NextStep order={selectedOrder} busy={!!loading[selectedOrder._id]} onAction={onAction} wide />

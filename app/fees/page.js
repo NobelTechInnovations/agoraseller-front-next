@@ -150,7 +150,7 @@ export default function FeesPage() {
             <Card icon={FaBan} title="Cancellations">
               <dl>
                 <Rule label="You reject or cancel">{pct(s.seller_cancel_fee_rate)} of the order value + GST. On a ₹1,000 order: {charge(1000, s.seller_cancel_fee_rate, s.gst_rate)}.</Rule>
-                <Rule label="The buyer cancels">No charge to you. Buyers can cancel only until you pack the order.</Rule>
+                <Rule label="The buyer cancels">No charge to you. Buyers can cancel until the delivery partner picks up the order; the item goes back into your stock.</Rule>
               </dl>
             </Card>
 

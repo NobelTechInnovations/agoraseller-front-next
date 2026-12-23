@@ -278,14 +278,18 @@ export default function ReturnsPage() {
       )}
 
       {(() => {
-        const waiting = (data?.returns || []).filter((r) => r.status === 'return_requested').length;
+        const count = (status) => (data?.returns || []).filter((r) => r.status === status).length;
+        const waiting = count('return_requested');
+        const coming = count('return_in_process');
         return (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
             <span className="flex items-center gap-2">
               <Icon icon="mdi:clipboard-text-clock-outline" width={18} aria-hidden="true" />
               {waiting > 0
                 ? `${waiting} return ${waiting === 1 ? 'request is' : 'requests are'} waiting for your decision.`
-                : 'Approve or reject return requests, and mark returned items received, from your orders.'}
+                : coming > 0
+                  ? `${coming} ${coming === 1 ? 'return is' : 'returns are'} on the way back. The code for the driver is in the order.`
+                  : 'Approve or reject return requests, and take returned items back, from your orders.'}
             </span>
             <a href="/store-manage/orders?tab=returns" className="font-medium text-blue-700 underline">Open Returns in Orders</a>
           </div>

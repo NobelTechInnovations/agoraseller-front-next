@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@iconify/react';
 import { Spinner } from '../ui/Loader';
 import axiosInstance from '../../utils/axios';
+import { returnNow } from './returnSteps';
 
 // Shown until the live numbers arrive (GET /v1/seller/fees/schedule, which staff change in
 // Admin ▸ Settings ▸ Fees). The server computes the real charge; these only preview it.
@@ -156,17 +157,75 @@ export function TrackingCard({ tracking }) {
   );
 }
 
-const DECISION = { approved: 'Approved', rejected: 'Rejected' };
+const TONE = {
+  work: 'border-amber-200 bg-amber-50 text-amber-900',
+  wait: 'border-gray-200 bg-gray-50 text-gray-800',
+  done: 'border-green-200 bg-green-50 text-green-900',
+  bad: 'border-red-200 bg-red-50 text-red-900',
+};
 
+/** Photos the API serves by their own long random address; a click opens one in full. */
+function Photos({ title, photos }) {
+  if (!photos?.length) return null;
+  const at = (url) => (String(url).startsWith('/') ? `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '')}${url}` : url);
+  return (
+    <div>
+      <p className="text-xs text-gray-500">{title}</p>
+      <ul className="mt-1 flex flex-wrap gap-2">
+        {photos.map((p, i) => (
+          <li key={p.url} className="w-20">
+            <a href={at(p.url)} target="_blank" rel="noopener noreferrer" className="block h-20 w-20 overflow-hidden rounded border border-gray-200 bg-gray-50">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={at(p.url)} alt={p.label || `Photo ${i + 1}`} loading="lazy" className="h-full w-full object-cover" />
+            </a>
+            {p.label && <span className="mt-0.5 block text-[11px] leading-tight text-gray-500">{p.label}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What the driver answered at the customer's door. */
+function Checks({ checks }) {
+  if (!checks?.length) return null;
+  return (
+    <ul className="space-y-1">
+      {checks.map((c) => (
+        <li key={c.key} className="flex items-start justify-between gap-3">
+          <span className="text-gray-700">{c.question}{c.note && <span className="block text-xs text-gray-500">“{c.note}”</span>}</span>
+          <span className={`shrink-0 font-medium ${c.ok ? 'text-green-700' : 'text-red-700'}`}>{c.ok ? 'Yes' : 'No'}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A return: what happens now, what the customer says, and what the driver saw. */
 export function ReturnCard({ request }) {
   if (!request) return null;
-  const method = request.refund_method === 'upi' ? 'UPI (the buyer gave a UPI ID)' : 'Original payment method';
+  const now = returnNow(request);
+  const p = request.pickup;
+  const time = { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' };
   return (
     <div className="px-6 pt-4">
-      <h3 className="text-xs font-medium text-gray-500 mb-3">RETURN REQUEST</h3>
-      <div className="bg-white rounded p-4 shadow-sm space-y-2 text-sm">
-        <p className="font-medium text-gray-800">{request.reason || 'Return'}</p>
-        {request.details && <p className="text-gray-600">“{request.details}”</p>}
+      <h3 className="text-xs font-medium text-gray-500 mb-3">RETURN</h3>
+      <div className={`rounded border px-4 py-3 text-sm ${TONE[now.tone]}`} role="status">
+        <p className="font-semibold">{now.title}</p>
+        {now.text && <p className="mt-0.5">{now.text}</p>}
+        {now.code && <p className="mt-2 font-mono text-2xl font-semibold tracking-[0.3em]" aria-label={`Return code ${now.code.split('').join(' ')}`}>{now.code}</p>}
+        {p?.driver?.name && p.stage !== 'handed_over' && (
+          <p className="mt-2 text-xs">
+            {p.driver.name}{p.driver.vehicle_number ? ` · ${p.driver.vehicle_number}` : ''}
+            {p.driver.phone && <> · <a href={`tel:${p.driver.phone}`} className="font-medium underline">{p.driver.phone}</a></>}
+          </p>
+        )}
+      </div>
+      <div className="mt-3 bg-white rounded p-4 shadow-sm space-y-3 text-sm">
+        <div>
+          <p className="font-medium text-gray-800">{request.reason || 'Return'}</p>
+          {request.details && <p className="text-gray-600">“{request.details}”</p>}
+        </div>
         <ul className="space-y-1 text-gray-700">
           {(request.items || []).map((i) => (
             <li key={i.item_id} className="flex justify-between gap-3">
@@ -175,12 +234,29 @@ export function ReturnCard({ request }) {
             </li>
           ))}
         </ul>
-        <p className="text-xs text-gray-500">Refund {inr(request.amount)} · {method}</p>
-        {request.requested_at && <p className="text-xs text-gray-500">Requested {new Date(request.requested_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>}
-        {request.decision && (
-          <p className={`text-xs font-medium ${request.decision === 'approved' ? 'text-green-700' : 'text-red-700'}`}>
-            {DECISION[request.decision]}{request.note ? `: ${request.note}` : ''}
-          </p>
+        <p className="text-xs text-gray-500">
+          Refund to the customer {inr(request.amount)}
+          {request.requested_at && <> · asked {new Date(request.requested_at).toLocaleString('en-IN', time)}</>}
+        </p>
+        <Photos title="The customer’s photos" photos={(request.photos || []).map((url) => ({ url }))} />
+        {(p?.checks?.length > 0 || p?.photos?.length > 0) && (
+          <div className="space-y-2 border-t border-gray-100 pt-3">
+            <p className="font-medium text-gray-800">
+              Checked at the customer’s door
+              {p.flagged && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Something was not right</span>}
+            </p>
+            <Checks checks={p.checks} />
+            <Photos title="The driver’s photos" photos={p.photos} />
+          </div>
+        )}
+        {p?.tries?.length > 0 && (
+          <ul className="space-y-1 border-t border-gray-100 pt-3 text-xs text-gray-600">
+            {p.tries.map((t) => (
+              <li key={t.attempt}>
+                Try {t.attempt}{t.at ? `, ${new Date(t.at).toLocaleString('en-IN', time)}` : ''}: {t.text}{t.note ? ` (“${t.note}”)` : ''}
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </div>
