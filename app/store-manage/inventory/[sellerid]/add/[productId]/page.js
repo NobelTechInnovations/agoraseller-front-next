@@ -9,9 +9,10 @@ import axiosInstance from '../../../../../utils/axios';
 import { getSession } from 'next-auth/react';
 import { checkFile, uploadFile } from '../../../../../utils/uploadImage';
 import Select from 'react-select';
-import CreatableSelect from 'react-select/creatable';
 import { usePayoutEstimates, PayoutBreakdown, YouReceiveLine } from '../../../../../components/inventory/PayoutEstimate';
 import productApi from '../../../_components/api';
+import { brandProblems } from '../../../_components/brand';
+import BrandField, { useBrandHint } from '../../../_components/BrandField';
 import { useAiAvailable, AiWriteButton } from '../../../_components/aiWrite';
 import { apiError as apiErrorText } from '../../../../../utils/apiError';
 
@@ -113,7 +114,8 @@ const ProductDetailsPage = ({ params }) => {
   const [sellingPrice, setSellingPrice] = useState('');
   const [stockQty, setStockQty] = useState('');
   const [productWeight, setProductWeight] = useState('');
-  const [brand, setBrand] = useState('');
+  const [brandSaid, setBrandSaid] = useState({ brand: '', noBrand: false });
+  const brandHint = useBrandHint(brandSaid.brand);
   const [brandDocument, setBrandDocument] = useState(null);
   const [brandDocumentError, setBrandDocumentError] = useState('');
   const [manufacturer, setManufacturer] = useState('');
@@ -276,9 +278,6 @@ const ProductDetailsPage = ({ params }) => {
     setVariantCombinations(prev => prev.filter((_, index) => index !== indexToDelete));
   };
 
-  // "Generic" for unbranded goods; any other brand is typed in (the list can't know every brand).
-  const brandOptions = [{ value: 'generic', label: 'Generic (no brand)' }];
-
   // Uploads go through the seller API, which checks and stores the file and answers its public link.
   const storeFile = async (file, folder = 'products') => ({ url: await uploadFile(file, folder) });
 
@@ -299,6 +298,7 @@ const ProductDetailsPage = ({ params }) => {
       }
       
       setBrandDocumentError('');
+      setErrors(({ brandDoc, ...rest }) => rest);
       setBrandDocument(file);
     }
   };
@@ -425,14 +425,7 @@ const ProductDetailsPage = ({ params }) => {
       }
     }
     
-    // Add brand validation
-    if (!brand) {
-      newErrors.brand = "Brand selection is required";
-    }
-    
-    if (brand && brand !== 'generic' && !brandDocument) {
-      newErrors.brandDocument = "Brand authorization document is required";
-    }
+    Object.assign(newErrors, brandProblems({ ...brandSaid, hint: brandHint, doc: brandDocument }));
     
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -474,7 +467,7 @@ const ProductDetailsPage = ({ params }) => {
         title: product.title || '',
         description: product.description || '',
         html_description: product.html_description || '',
-        brand,
+        brand: brandSaid.brand,
         category_id: product.category_id?._id || product.category?._id,
         attributes: Object.entries(attributeValues).map(([name, value]) => ({ name, value })),
         images: [product.thumbnail_image, ...(product.gallery_images || [])].filter(Boolean),
@@ -515,7 +508,11 @@ const ProductDetailsPage = ({ params }) => {
   }, [product, productId]);
 
   const handleSaveAndNext = async () => {
-    if (!validateForm()) return;
+    if (!validateForm()) {
+      // bring the first message into view (after React paints it)
+      setTimeout(() => document.querySelector('form .text-red-600')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      return;
+    }
     
     // Set loading state and clear previous errors
     setIsSubmitting(true);
@@ -529,7 +526,7 @@ const ProductDetailsPage = ({ params }) => {
       
       // Upload brand document if provided
       let brandDocumentUrl = null;
-      if (brand !== 'generic' && brandDocument) {
+      if (brandDocument) {
         try {
           console.log('Uploading brand document...');
           const stored = await storeFile(brandDocument, 'documents');
@@ -626,8 +623,9 @@ const ProductDetailsPage = ({ params }) => {
         weight: parseFloat(productWeight) || null,
         
         // Brand info in a nested object
+        no_brand: brandSaid.noBrand,
         brand: {
-          name: brand === 'generic' ? 'Generic Product' : brand,
+          name: brandSaid.brand,
           manufacturer: manufacturer || null,
           packer: packer || null,
           documentUrl: brandDocumentUrl
@@ -749,6 +747,7 @@ const ProductDetailsPage = ({ params }) => {
         if (error.response) {
           console.error('Error Response:', error.response.data);
           setApiError(error.response.data.message || 'Server error. Please try again.');
+          if (['brand', 'no_brand'].includes(error.response.data.error?.field)) setErrors((e) => ({ ...e, brand: error.response.data.message }));
         } else if (error.request) {
           console.error('Error Request:', error.request);
           setApiError('No response from server. Please check your connection.');
@@ -969,44 +968,17 @@ const ProductDetailsPage = ({ params }) => {
 
                       {/* Brand */}
                       <div className="col-span-2">
-                        <label htmlFor="brand" className="block font-bold text-sm text-gray-700 mb-1">
-                          Brand*
-                        </label>
-                        <CreatableSelect
-                          inputId="brand"
-                          options={brandOptions}
-                          value={brand ? (brandOptions.find(option => option.value === brand) || { value: brand, label: brand }) : null}
-                          onChange={(selectedOption) => {
-                            const value = selectedOption?.value?.trim() || '';
-                            setBrand(value);
-                            if (!value || value === 'generic') {
-                              setBrandDocument(null);
-                              setBrandDocumentError('');
-                            }
+                        <BrandField
+                          value={brandSaid}
+                          onChange={(said) => {
+                            setBrandSaid(said);
+                            setBrandDocument(null);
+                            setBrandDocumentError('');
+                            setErrors(({ brand, brandDoc, ...rest }) => rest);
                           }}
-                          formatCreateLabel={(value) => `Use “${value}”`}
-                          isClearable
-                          className="basic-select"
-                          classNamePrefix="select"
-                          isSearchable={true}
-                          placeholder="Search or type a brand (pick Generic if it has none)..."
-                          styles={{
-                            control: (base) => ({
-                              ...base,
-                              borderColor: errors.brand ? '#EF4444' : '#111827',
-                              '&:hover': {
-                                borderColor: errors.brand ? '#EF4444' : '#111827'
-                              }
-                            })
-                          }}
-                        />
-                        {errors.brand && (
-                          <p className="mt-1 text-sm text-red-600">{errors.brand}</p>
-                        )}
-
-                        {/* Brand Document Upload */}
-                        {brand && brand !== 'generic' && (
-                          <div className="mt-4">
+                          hint={brandHint}
+                          error={errors.brand}
+                        >
                             <label className="block font-bold text-sm text-gray-700 mb-1">
                               Brand Authorization Document*
                             </label>
@@ -1048,17 +1020,16 @@ const ProductDetailsPage = ({ params }) => {
                                 />
                               )}
                               
-                              {brandDocumentError && (
-                                <p className="mt-1 text-sm text-red-600">
-                                  {brandDocumentError}
+                              {(brandDocumentError || errors.brandDoc) && (
+                                <p className="mt-1 text-sm text-red-600" data-field-error>
+                                  {brandDocumentError || errors.brandDoc}
                                 </p>
                               )}
                               <p className="text-sm text-gray-500">
                                 Please upload brand purchase or sale letter authority document (PDF, JPEG, or PNG, max 5MB)
                               </p>
                             </div>
-                          </div>
-                        )}
+                        </BrandField>
                       </div>
 
                       {/* Manufacturer */}

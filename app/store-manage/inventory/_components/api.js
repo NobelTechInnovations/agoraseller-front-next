@@ -50,6 +50,11 @@ export const productApi = {
     const res = await axiosInstance.delete(`${BASE}/${productId}`, { headers: await headers() });
     return res.data;
   },
+  /** Brands that start like the text, and what this whole text means for the seller: { brands, exact } (brand.js). */
+  async brands(q) {
+    const res = await axiosInstance.get('/v1/seller/brands', { headers: await headers(), params: { q } });
+    return res.data.data;
+  },
   /** Is "Write with AI" switched on for Oykloom? */
   async aiStatus() {
     const res = await axiosInstance.get(`${BASE}/ai`, { headers: await headers() });

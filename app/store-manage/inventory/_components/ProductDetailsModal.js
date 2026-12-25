@@ -7,6 +7,7 @@ import S3Image from '../../../components/S3Image';
 import { PageLoader } from '../../../components/ui/Loader';
 import { apiError } from '../../../utils/apiError';
 import productApi from './api';
+import { brandOf } from './brand';
 import {
   Modal, StatusBadge, StockBadge, PriceCell, STATUS, btn, inr, fmtDate, discountPct, variantLabel,
   canArchive, canSubmit,
@@ -83,6 +84,7 @@ export default function ProductDetailsModal({ productId, editHref, onClose, onQu
     max: variable ? Math.max(...prices) : null,
   } : null;
   const brand = product?.meta?.brand_details || {};
+  const said = product ? brandOf(product) : {};
   const attrs = (product?.meta?.attributes || []).filter((a) => a?.name);
 
   const footer = product ? (
@@ -152,7 +154,7 @@ export default function ProductDetailsModal({ productId, editHref, onClose, onQu
 
               <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Fact label="Category">{product.category_path?.map((c) => c.name).join(' › ')}</Fact>
-                <Fact label="Brand">{brand.name || product.brand}</Fact>
+                <Fact label="Brand">{said.noBrand ? 'No brand' : said.brand}</Fact>
                 <Fact label="Condition"><span className="capitalize">{product.condition}</span></Fact>
                 <Fact label="Manufacturer">{brand.manufacturer}</Fact>
                 <Fact label="Packer">{brand.packer}</Fact>

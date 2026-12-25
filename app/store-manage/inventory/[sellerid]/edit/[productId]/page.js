@@ -4,13 +4,14 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@iconify/react';
 import Select from 'react-select';
-import CreatableSelect from 'react-select/creatable';
 import S3Image from '../../../../../components/S3Image';
 import { PageLoader, Spinner } from '../../../../../components/ui/Loader';
 import { apiError } from '../../../../../utils/apiError';
 import { checkFile, uploadFile } from '../../../../../utils/uploadImage';
 import { checkBackground } from '../../../../../utils/whiteBackground';
 import productApi from '../../../_components/api';
+import { brandOf, brandProblems } from '../../../_components/brand';
+import BrandField, { useBrandHint } from '../../../_components/BrandField';
 import HtmlDescriptionField, { HTML_DESCRIPTION_MAX } from '../../../_components/HtmlDescriptionField';
 import MainPhoto from '../../../_components/MainPhoto';
 import { StatusBadge, STATUS, btn, discountPct } from '../../../_components/productUi';
@@ -19,8 +20,6 @@ import { useAiAvailable, AiWriteButton, keywordsText, keywordsList } from '../..
 
 const MAX_PHOTOS = 7;
 const LISTINGS = '/store-manage/inventory/listing';
-const GENERIC = ['generic', 'generic product', 'unbranded', 'no brand'];
-const isGeneric = (b) => GENERIC.includes(String(b || '').trim().toLowerCase());
 
 const inputCls = (bad) => `mt-1 block w-full border ${bad ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2`;
 const selectStyles = (bad) => ({
@@ -107,7 +106,7 @@ function formFrom(base, details) {
     keywords: keywordsText(en.meta_details),
     photos: [details.images?.thumbnail_image, ...(details.images?.gallery_images || [])].filter(Boolean),
     attrs: Object.fromEntries((details.meta?.attributes || []).filter((a) => a?.name).map((a) => [a.name, a.value ?? ''])),
-    brand: brandDetails.name || details.brand || '',
+    ...brandOf(details), // brand, noBrand
     manufacturer: brandDetails.manufacturer || '',
     packer: brandDetails.packer || '',
     mrp: str(details.price?.mrp),
@@ -123,7 +122,7 @@ function formFrom(base, details) {
 // The parts of the form whose change sends a live product back to review.
 const contentOf = (f) => JSON.stringify([
   f.title.trim(), f.description.trim(), f.htmlDescription.trim(), f.metaTitle.trim(), f.metaDescription.trim(), keywordsList(f.keywords),
-  f.photos, f.attrs, f.brand.trim(), f.manufacturer.trim(), f.packer.trim(),
+  f.photos, f.attrs, f.brand, f.noBrand, f.manufacturer.trim(), f.packer.trim(),
   f.weight === '' ? null : Number(f.weight), f.hasVariations, f.hasVariations ? f.combos.map((c) => c.key).sort() : [],
 ]);
 
@@ -173,6 +172,7 @@ export default function EditProductPage({ params }) {
   const [photoChecks, setPhotoChecks] = useState({}); // by address: { white, width, height }, null when it can't be read
   const [comboBusy, setComboBusy] = useState({});
   const [brandDoc, setBrandDoc] = useState(null); // { name, url } once uploaded
+  const brandHint = useBrandHint(form?.brand);
   const [docBusy, setDocBusy] = useState(false);
   const aiAvailable = useAiAvailable();
   const [aiBusy, setAiBusy] = useState(false);
@@ -251,10 +251,9 @@ export default function EditProductPage({ params }) {
   const attrDef = (name) => (base?.attributes || []).find((a) => a.name === name);
   const optionOf = (name, value) => attrDef(name)?.options?.find((o) => o.value === value);
 
-  const dirty = form && initial && JSON.stringify(form) !== JSON.stringify(initial);
+  const dirty = form && initial && (JSON.stringify(form) !== JSON.stringify(initial) || Boolean(brandDoc));
   const contentDirty = form && initial && contentOf(form) !== contentOf(initial);
-  const brandChanged = form && initial && form.brand.trim().toLowerCase() !== initial.brand.trim().toLowerCase();
-  const needsDoc = brandChanged && form.brand.trim() && !isGeneric(form.brand);
+  const brandChanged = Boolean(form && initial) && form.brand.toLowerCase() !== initial.brand.toLowerCase();
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -412,8 +411,7 @@ export default function EditProductPage({ params }) {
     if (form.metaDescription.trim().length > 160) e.metaDescription = 'Keep the search description to 160 characters or fewer';
     if (!form.photos.length) e.photos = 'Add the main photo';
     metaAttrs.forEach((a) => { if (a.isRequired && !str(form.attrs[a.name]).trim()) e[`attr_${a.name}`] = `${a.name} is required`; });
-    if (!form.brand.trim()) e.brand = 'Choose or type a brand (pick “Generic” if it has none)';
-    if (needsDoc && !brandDoc) e.brandDoc = 'Upload the brand authorisation document for the new brand';
+    Object.assign(e, brandProblems({ ...form, hint: brandHint, doc: brandDoc, changed: brandChanged }));
     if (!(mrp > 0)) e.mrp = 'Enter the MRP';
     if (form.weight !== '' && !(num(form.weight) > 0)) e.weight = 'Weight must be more than 0';
     if (!form.hasVariations) {
@@ -465,7 +463,8 @@ export default function EditProductPage({ params }) {
         pricing: { mrp: Number(form.mrp), ...(form.hasVariations ? {} : { selling_price: Number(form.price) }), ...(details.price?.wdrp ? { wdrp: details.price.wdrp } : {}) },
         stock: form.hasVariations ? null : Number(form.stock),
         weight: form.weight === '' ? null : Number(form.weight),
-        brand: { name: form.brand.trim(), manufacturer: form.manufacturer.trim(), packer: form.packer.trim(), ...(brandDoc ? { documentUrl: brandDoc.url } : {}) },
+        no_brand: form.noBrand,
+        brand: { name: form.brand, manufacturer: form.manufacturer.trim(), packer: form.packer.trim(), ...(brandDoc ? { documentUrl: brandDoc.url } : {}) },
         hasVariations: form.hasVariations,
       };
       if (form.hasVariations) {
@@ -520,6 +519,7 @@ export default function EditProductPage({ params }) {
       if (now.status === 'in-review' && now.review?.state === 'checking') watchReview(before);
       topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
+      if (['brand', 'no_brand'].includes(err.response?.data?.error?.field)) setErrors((e) => ({ ...e, brand: apiError(err) }));
       setBanner({ tone: 'error', text: apiError(err, 'Could not save. Try again.') });
       topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } finally {
@@ -545,11 +545,6 @@ export default function EditProductPage({ params }) {
 
   const status = details.status;
   const off = discountPct(form.mrp, form.price);
-  const brandOptions = [
-    { value: 'Generic', label: 'Generic (no brand)' },
-    ...[initial.brand].filter((b) => b && !isGeneric(b)).map((b) => ({ value: b, label: b })),
-  ];
-  const brandValue = form.brand ? (brandOptions.find((o) => o.value.toLowerCase() === form.brand.toLowerCase()) || { value: form.brand, label: form.brand }) : null;
   const review = details.review || null;
   // Another photo that is on white, when the main one isn't.
   const whiteOther = photoChecks[form.photos[0]]?.white === false ? form.photos.findIndex((u, i) => i > 0 && photoChecks[u]?.white) : -1;
@@ -711,35 +706,24 @@ export default function EditProductPage({ params }) {
                   </Section>
                 )}
 
-                <Section title="Manufacturer & brand information" hint="Pick “Generic” for unbranded goods, or type the brand name.">
+                <Section title="Manufacturer & brand information" >
                   <div className="col-span-2">
-                    <label htmlFor="brand" className="mb-1 block text-sm font-bold text-gray-700">Brand*</label>
-                    <CreatableSelect
-                      inputId="brand"
-                      options={brandOptions}
-                      value={brandValue}
-                      onChange={(o) => { set({ brand: o?.value || '' }); clearError('brand', 'brandDoc'); }}
-                      formatCreateLabel={(v) => `Use “${v}”`}
-                      isClearable
-                      placeholder="Search or type a brand…"
-                      styles={selectStyles(errors.brand)}
-                    />
-                    <Err>{errors.brand}</Err>
-                    {(needsDoc || brandDoc) && (
-                      <div className="mt-3">
-                        <label htmlFor="brand-doc" className="mb-1 block text-sm font-bold text-gray-700">Brand authorisation document{needsDoc ? '*' : ''}</label>
-                        <input id="brand-doc" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={docBusy}
-                          onChange={(e) => e.target.files?.[0] && uploadBrandDoc(e.target.files[0])}
-                          className="block w-full text-sm text-gray-500 file:mr-4 file:rounded-md file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-blue-700 hover:file:bg-blue-100" />
-                        {docBusy && <p className="mt-1 flex items-center gap-2 text-sm text-gray-600"><Spinner size={14} /> Uploading…</p>}
-                        {brandDoc && <p className="mt-1 text-sm text-green-700">✓ {brandDoc.name} uploaded</p>}
-                        <Err>{errors.brandDoc}</Err>
-                        <p className="mt-1 text-xs text-gray-500">A purchase invoice or letter from the brand showing you may sell it (PDF, JPG or PNG, up to 5 MB).</p>
-                      </div>
-                    )}
-                    {!needsDoc && !brandDoc && details.meta?.brand_details?.documentUrl && !brandChanged && (
-                      <p className="mt-1 text-xs text-gray-500">✓ Brand document on file</p>
-                    )}
+                    <BrandField
+                      value={form}
+                      onChange={(brand) => { set(brand); setBrandDoc(null); clearError('brand', 'brandDoc'); }}
+                      hint={brandHint}
+                      quiet={!brandChanged && status === 'published'}
+                      error={errors.brand}
+                    >
+                      <label htmlFor="brand-doc" className="mb-1 block text-sm font-bold text-gray-700">Brand authorisation document{brandChanged ? '*' : ''}</label>
+                      <input id="brand-doc" type="file" accept=".pdf,.jpg,.jpeg,.png" disabled={docBusy}
+                        onChange={(e) => e.target.files?.[0] && uploadBrandDoc(e.target.files[0])}
+                        className="block w-full text-sm text-gray-500 file:mr-4 file:rounded-md file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-blue-700 hover:file:bg-blue-100" />
+                      {docBusy && <p className="mt-1 flex items-center gap-2 text-sm text-gray-600"><Spinner size={14} /> Uploading…</p>}
+                      {brandDoc && <p className="mt-1 text-sm text-green-700">✓ {brandDoc.name} uploaded. Save to send it.</p>}
+                      <Err>{errors.brandDoc}</Err>
+                      <p className="mt-1 text-xs text-gray-500">A purchase invoice or letter from the brand showing you may sell it (PDF, JPG or PNG, up to 5 MB).</p>
+                    </BrandField>
                   </div>
                   <div className="col-span-2 sm:col-span-1">
                     <label htmlFor="manufacturer" className="mb-1 block text-sm font-bold text-gray-700">Manufacturer</label>
