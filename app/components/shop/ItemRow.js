@@ -66,9 +66,10 @@ export default function ItemRow({ item, onSaved }) {
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-2 mt-2">
-        {card.needs_mrp && <NumberBox label="MRP on pack ₹" inputMode="decimal" value={mrp} onChange={(v) => setMrp(v.replace(/[^\d.]/g, ''))} onBlur={savePrice} wrong={problem?.field === 'mrp'} />}
-        <NumberBox label={card.loose ? `Your price for ${card.pack_size} ₹` : 'Your price ₹'} inputMode="decimal" value={price} onChange={(v) => setPrice(v.replace(/[^\d.]/g, ''))} onBlur={savePrice} wrong={problem?.field === 'price'} />
+      {/* Saved when the shop leaves both boxes: after the MRP comes the price. */}
+      <div className="grid grid-cols-2 gap-2 mt-2" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) savePrice(); }}>
+        {card.needs_mrp && <NumberBox label="MRP on pack ₹" inputMode="decimal" value={mrp} onChange={(v) => setMrp(v.replace(/[^\d.]/g, ''))} wrong={problem?.field === 'mrp'} />}
+        <NumberBox label={card.loose ? `Your price for ${card.pack_size} ₹` : 'Your price ₹'} inputMode="decimal" value={price} onChange={(v) => setPrice(v.replace(/[^\d.]/g, ''))} wrong={problem?.field === 'price'} />
       </div>
       {problem && <div role="alert" className="text-sm text-red-700 mt-2">{problem.text}</div>}
       {problem?.ask && <button type="button" disabled={busy} onClick={() => save({ ...problem.ask, mrp_checked: true })} className="mt-2 min-h-11 !px-3 rounded-lg border border-gray-300 text-sm">Yes, my pack says {rupees(problem.ask.mrp)}</button>}
