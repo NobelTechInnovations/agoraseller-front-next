@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import Sidebar from './sidebar';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { signOut, useSession, getSession } from 'next-auth/react';
 import RouteProgress from '../RouteProgress';
 import axiosInstance from '../../utils/axios';
@@ -51,6 +52,12 @@ export default function DashboardLayout({ children }) {
   const [downloading, setDownloading] = useState(null);
   const [reportMessage, setReportMessage] = useState(null);
   const menusRef = useRef(null);
+  const pathname = usePathname();
+
+  // On a phone the menu would take a third of the screen: closed until asked for, and again after a choice.
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 767px)').matches) setIsSidebarOpen(false);
+  }, [pathname]);
 
   // Close the header menus on a click anywhere else.
   useEffect(() => {
@@ -269,7 +276,7 @@ export default function DashboardLayout({ children }) {
           </div>
           
           {/* Main Content */}
-          <main className={`flex-1 min-h-[calc(100vh-64px)] transition-all duration-300 ${isSidebarOpen ? 'ml-24' : 'ml-0'}`}>
+          <main className={`flex-1 min-w-0 min-h-[calc(100vh-64px)] transition-all duration-300 ${isSidebarOpen ? 'ml-24' : 'ml-0'}`}>
             {children}
           </main>
         </div>
