@@ -11,6 +11,11 @@ export default function SuggestItem({ categories }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [note, setNote] = useState(null);
+  const [departments, setDepartments] = useState([]);
+  const show = () => {
+    setOpen(true);
+    api('get', '/departments').then(setDepartments).catch(() => {});
+  };
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const send = async (e) => {
     e.preventDefault();
@@ -23,7 +28,7 @@ export default function SuggestItem({ categories }) {
       setNote({ ok: false, text: errText(err) });
     }
   };
-  if (!open) return <button type="button" onClick={() => setOpen(true)} className="mt-4 min-h-11 text-blue-700 underline text-sm">Item not in the list? Suggest it</button>;
+  if (!open) return <button type="button" onClick={show} className="mt-4 min-h-11 text-blue-700 underline text-sm">Item not in the list? Suggest it</button>;
   return (
     <form onSubmit={send} className="mt-4 border border-gray-200 rounded-xl p-3 bg-white space-y-2">
       <h3 className="font-medium">Suggest an item</h3>
@@ -41,6 +46,7 @@ export default function SuggestItem({ categories }) {
         {categories.map((c) => (c.children?.length
           ? <optgroup key={c.id} label={c.name}>{c.children.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup>
           : <option key={c.id} value={c.id}>{c.name}</option>))}
+        {departments.length > 0 && <optgroup label="Something else">{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</optgroup>}
       </select>
       <div className="flex gap-2">
         <button type="submit" className="min-h-11 !px-4 rounded-lg bg-blue-600 text-white">Send</button>
