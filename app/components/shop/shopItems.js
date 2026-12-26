@@ -8,6 +8,9 @@ const AT_ONCE = 300; // the server's limit
 /** "Parle · 70 g · MRP ₹10" */
 export const itemLine = (card) => [card.brand, card.pack_size, card.loose ? 'loose' : card.mrp != null ? `MRP ${rupees(card.mrp)}` : null].filter(Boolean).join(' · ');
 
+/** What to type in the second step. Loose goods have no MRP. */
+export const numbersNote = (cards) => `${cards.every((c) => c.loose) ? 'Type your price for each.' : 'The MRP is printed on the pack. Leave your price empty to sell at the MRP.'} You can also fill in numbers later.`;
+
 /** A card as it is kept once ticked. others: the MRP in the middle of what other shops typed. */
 export const pick = (c) => ({
   card: { product_id: c.product_id, title: c.title, brand: c.brand, pack_size: c.pack_size, loose: c.loose, mrp: c.mrp, needs_mrp: c.needs_mrp, image: c.image || c.drawing || null, others: c.mrp_typed?.middle ?? null },

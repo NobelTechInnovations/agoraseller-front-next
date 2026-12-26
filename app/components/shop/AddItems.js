@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getSession } from 'next-auth/react';
 import BarcodeScan from './BarcodeScan';
 import { api, errText } from './shopApi';
-import { afterAdd, itemLine, pick, rupees, toSend } from './shopItems';
+import { afterAdd, itemLine, numbersNote, pick, rupees, toSend } from './shopItems';
 
 const PAGE = 60;
 const digits = (v) => v.replace(/\D/g, '');
@@ -198,7 +198,7 @@ function Prices({ picked, setPicked, onBack, onAdded }) {
   return (
     <>
       <button type="button" onClick={onBack} className="mt-3 min-h-11 text-blue-700 text-sm">‹ Tick more items</button>
-      <p className="text-sm text-gray-600">The MRP is printed on the pack. Leave your price empty to sell at the MRP. You can also fill in numbers later.</p>
+      <p className="text-sm text-gray-600">{numbersNote(rows.map(([, r]) => r.card))}</p>
       <ul className="mt-3 space-y-2">
         {rows.map(([id, r]) => (
           <li key={id} className={`border rounded-xl p-3 bg-white ${r.problem ? 'border-red-300' : 'border-gray-200'}`}>
