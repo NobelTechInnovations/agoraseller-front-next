@@ -159,11 +159,12 @@ function Choose({ categories, picked, setPicked, onNext }) {
         </div>
       )}
 
-      {count > 0 && (
+      {/* There from the first row on: a bar that came up with the first tick would take the next tap. */}
+      {(count > 0 || open.length > 0) && (
         <div className="sticky bottom-0 z-10 mt-4 -mx-3 px-3 py-3 bg-white border-t border-gray-200 flex items-center gap-2">
-          <span className="flex-1 text-sm font-medium text-gray-900">{count} ticked</span>
-          <button type="button" onClick={() => setPicked({})} className="min-h-12 !px-3 rounded-lg border border-gray-300 text-sm">Untick all</button>
-          <button type="button" onClick={onNext} className="min-h-12 !px-4 rounded-lg bg-green-600 text-white font-medium">Next: prices</button>
+          <span className="flex-1 text-sm font-medium text-gray-900">{count ? `${count} ticked` : 'Nothing ticked yet'}</span>
+          {count > 0 && <button type="button" onClick={() => setPicked({})} className="min-h-12 !px-3 rounded-lg border border-gray-300 text-sm">Untick all</button>}
+          <button type="button" disabled={!count} onClick={onNext} className="min-h-12 !px-4 rounded-lg bg-green-600 text-white font-medium disabled:opacity-40">Next: prices</button>
         </div>
       )}
     </>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { afterAdd, itemLine, pick, toSend } from '../app/components/shop/shopItems.js';
+import { afterAdd, itemLine, pick, saved, toSend } from '../app/components/shop/shopItems.js';
 
 const card = (id, more = {}) => ({ product_id: id, title: `Item ${id}`, brand: 'Parle', pack_size: '70 g', mrp: null, needs_mrp: true, loose: false, image: null, drawing: '/d.webp', mrp_typed: null, category: 'Biscuits', shops: 3, ...more });
 const picked = (...rows) => Object.assign({}, ...rows.map(([c, typed]) => ({ [c.product_id]: { ...pick(c), ...typed } })));
@@ -41,4 +41,20 @@ test('what was added is no longer ticked; what was not stays with the reason and
   assert.equal(text, '3 items added. 2 are not on sale yet: fill in their price or quantity under My items. 2 were not added: see below.');
   assert.equal(afterAdd(picked([card('a'), { mrp: '10', qty: '5' }]), []).text, '1 item added.');
   assert.equal(afterAdd(picked([card('a'), { mrp: '10' }]), []).text, '1 item added. 1 is not on sale yet: fill in its price or quantity under My items.');
+});
+
+test('after saving one row the numbers on the filters follow, and the row stays where it is', () => {
+  const row = (id, more = {}) => ({ product_id: id, needs_price: false, active: true, stock: 20, stale: false, ...more });
+  const data = {
+    items: [row('a', { needs_price: true, stock: 0, card: { title: 'Aloo Sev' } }), row('b', { stock: 3, stale: true }), row('c')],
+    counts: { all: 3, price: 1, out: 0, low: 1, stale: 1 },
+  };
+  const priced = saved(data, { product_id: 'a', price: 9, needs_price: false, active: true, stock: 0 });
+  assert.deepEqual(priced.counts, { all: 3, price: 0, out: 1, low: 1, stale: 1 }, 'a price, but none in stock yet');
+  assert.deepEqual(priced.items.map((i) => i.product_id), ['a', 'b', 'c']);
+  assert.deepEqual([priced.items[0].price, priced.items[0].card.title], [9, 'Aloo Sev']);
+  const filled = saved(priced, { product_id: 'b', needs_price: false, active: true, stock: 13 });
+  assert.deepEqual(filled.counts, { all: 3, price: 0, out: 1, low: 0, stale: 0 }, 'just counted, so no longer “not checked”');
+  assert.deepEqual(saved(filled, { product_id: 'c', needs_price: false, active: false, stock: 20 }).counts, { all: 3, price: 0, out: 2, low: 0, stale: 0 }, 'stopped');
+  assert.deepEqual(data.counts, { all: 3, price: 1, out: 0, low: 1, stale: 1 }, 'the old list is left alone');
 });

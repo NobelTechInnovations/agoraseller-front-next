@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import AddItems from '../../components/shop/AddItems';
 import ItemRow from '../../components/shop/ItemRow';
 import SuggestItem from '../../components/shop/SuggestItem';
 import { api, errText } from '../../components/shop/shopApi';
+import { saved } from '../../components/shop/shopItems';
 
 /*
  * My shop: for small shops selling Oykloom's shared items (one card per
@@ -61,7 +62,7 @@ const FILTERS = [['all', 'All'], ['price', 'Price missing'], ['out', 'Out of sto
 const PAGE = 50;
 
 /** The shop's own items: quantities and prices. */
-function MyItems({ data, filter, setFilter, q, setQ, onSaved, onChecked }) {
+function MyItems({ data, busy, filter, setFilter, q, setQ, onSaved, onChecked }) {
   const [note, setNote] = useState(null);
   const [shown, setShown] = useState(PAGE);
   useEffect(() => { setShown(PAGE); }, [filter, q]);
@@ -90,7 +91,7 @@ function MyItems({ data, filter, setFilter, q, setQ, onSaved, onChecked }) {
       </div>
       <ul className="mt-3 space-y-2">
         {data.items.slice(0, shown).map((item) => <ItemRow key={item.product_id} item={item} onSaved={onSaved} />)}
-        {!data.items.length && <li className="text-sm text-gray-600">Nothing here.</li>}
+        {!data.items.length && <li className="text-sm text-gray-600">{busy ? 'Looking…' : 'Nothing here.'}</li>}
       </ul>
       {data.items.length > shown && <button type="button" onClick={() => setShown(shown + PAGE)} className="mt-3 w-full min-h-12 rounded-lg border border-gray-300">Show more ({data.items.length - shown})</button>}
     </section>
@@ -105,23 +106,30 @@ export default function MyShopPage() {
   const [tab, setTab] = useState(null); // 'items' | 'add'; a new shop starts with adding
   const [error, setError] = useState(null);
   const [categories, setCategories] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const asked = useRef(0); // only the answer to the last question counts
 
   const load = useCallback(async () => {
+    const mine = ++asked.current;
+    setBusy(true);
     try {
       const [s, items] = await Promise.all([api('get', '/status'), api('get', `/items?${new URLSearchParams({ filter, q })}`)]);
+      if (mine !== asked.current) return;
       setStatus(s);
       setData(items);
       setTab((t) => t || (items.counts.all ? 'items' : 'add'));
       setError(null);
     } catch (err) {
-      setError(errText(err));
+      if (mine === asked.current) setError(errText(err));
+    } finally {
+      if (mine === asked.current) setBusy(false);
     }
   }, [filter, q]);
   useEffect(() => { const t = setTimeout(load, q ? 300 : 0); return () => clearTimeout(t); }, [load, q]);
   const loadCategories = useCallback(() => { api('get', '/categories').then(setCategories).catch(() => {}); }, []);
   useEffect(() => { loadCategories(); }, [loadCategories]);
 
-  const replace = (offer) => setData((d) => d && ({ ...d, items: d.items.map((i) => (i.product_id === offer.product_id ? { ...i, ...offer, stale: false } : i)) }));
+  const replace = (offer) => setData((d) => d && saved(d, offer));
 
   return (
     <div className="max-w-2xl mx-auto p-3 sm:p-6">
@@ -137,7 +145,7 @@ export default function MyShopPage() {
               <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)} className={`min-h-12 rounded-lg text-base ${tab === key ? 'bg-white shadow-sm font-semibold text-gray-900' : 'text-gray-600'}`}>{label}</button>
             ))}
           </div>
-          {tab === 'items' && <MyItems data={data} filter={filter} setFilter={setFilter} q={q} setQ={setQ} onSaved={replace} onChecked={load} />}
+          {tab === 'items' && <MyItems data={data} busy={busy} filter={filter} setFilter={setFilter} q={q} setQ={setQ} onSaved={replace} onChecked={load} />}
           {tab === 'add' && (
             <>
               <AddItems categories={categories} onAdded={() => { load(); loadCategories(); }} />

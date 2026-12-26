@@ -49,3 +49,21 @@ export function afterAdd(picked, skipped) {
   ].filter(Boolean).join(' ');
   return { left, text };
 }
+
+// Which filters of "My items" an item is under, as the server counts them.
+const UNDER = {
+  price: (i) => i.needs_price,
+  out: (i) => !i.needs_price && (!i.active || i.stock <= 0),
+  low: (i) => !i.needs_price && i.active && i.stock > 0 && i.stock <= 5,
+  stale: (i) => i.stale,
+};
+
+/** The shop's list after one row was saved: the row stays where it is, the numbers on the filters follow. */
+export function saved(data, offer) {
+  const was = data.items.find((i) => i.product_id === offer.product_id);
+  if (!was) return data;
+  const now = { ...was, ...offer, stale: false };
+  const counts = { ...data.counts };
+  for (const [key, is] of Object.entries(UNDER)) counts[key] += Boolean(is(now)) - Boolean(is(was));
+  return { ...data, counts, items: data.items.map((i) => (i === was ? now : i)) };
+}
